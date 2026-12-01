@@ -40,7 +40,7 @@ use crate::mock::{
     mock_recirculation_pump::MockRecirculationPump,
     mock_temperature_hub::MockTemperatureHub,
 };
-use crate::utility::get_index_from_array;
+use ts_control_utils::utility::get_index_from_array;
 
 pub struct MockPlant {
     // Addresses for various devices on different buses.
