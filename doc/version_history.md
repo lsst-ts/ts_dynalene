@@ -1,5 +1,10 @@
 # Version History
 
+## 0.1.8
+
+- Adapted the `ts_control_utils` v0.2.0.
+- Removed the redundent error messages in `main.rs`.
+
 ## 0.1.7
 
 - Removed the underscore of fields.
