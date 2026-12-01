@@ -809,7 +809,7 @@ dependencies = [
 
 [[package]]
 name = "run_dynalene"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "approx",
  "clap",
@@ -1101,11 +1101,12 @@ checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "ts_control_utils"
-version = "0.1.0"
-source = "git+https://github.com/lsst-ts/ts_control_utils.git?branch=develop#aed0a11a5cfc2b6a65c8964569be930f6a6f76b6"
+version = "0.2.0"
+source = "git+https://github.com/lsst-ts/ts_control_utils.git?branch=tickets%2FSSW-3236#48a0b8f3b21ba8448793824d48e189ee65b61892"
 dependencies = [
  "approx",
  "config",
+ "crc",
  "log",
  "num-traits",
  "serde_json",

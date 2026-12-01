@@ -1,6 +1,6 @@
 [package]
 name = "run_dynalene"
-version = "0.1.7"
+version = "0.1.8"
 edition = "2024"
 
 [profile.dev]
@@ -15,7 +15,7 @@ panic = 'abort'
 realtime = ["dep:libc"]
 
 [dependencies]
-ts_control_utils = { git = "https://github.com/lsst-ts/ts_control_utils.git", branch = "develop" }
+ts_control_utils = { git = "https://github.com/lsst-ts/ts_control_utils.git", branch = "tickets/SSW-3236" }
 crc = "3.4.0"
 approx = "0.5.1"
 strum_macros = "0.28.0"
