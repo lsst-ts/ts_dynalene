@@ -29,7 +29,7 @@ use crate::mock::mock_constants::{
     PLANT_POWER_GRID_MONITOR_POWER_FACTOR_TOTAL, PLANT_POWER_GRID_MONITOR_REACTIVE_POWER_TOTAL,
     PLANT_POWER_GRID_MONITOR_VOLTAGE_LL_AVG, PLANT_POWER_GRID_MONITOR_VOLTAGE_LN_AVG,
 };
-use crate::utility::calculate_modbus_crc_and_update_frame;
+use ts_control_utils::utility::calculate_modbus_crc_and_update_frame;
 
 pub struct MockPowerGridMonitor {
     // Cyclic redundancy check (CRC) calculator for the Modbus communication.

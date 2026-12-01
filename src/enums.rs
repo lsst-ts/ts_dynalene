@@ -21,21 +21,7 @@
 
 use strum::IntoEnumIterator;
 use strum_macros::{AsRefStr, EnumIter, FromRepr, VariantNames};
-use ts_control_utils::enums::BitEnum;
-
-// Generates `impl BitEnum<$t> for $enum_name` bodies that just cast `self` to
-// `$t`, since Rust has no built-in way to derive a custom trait like this.
-macro_rules! impl_bit_enum {
-    ($t:ty => $($enum_name:ty),+ $(,)?) => {
-        $(
-            impl BitEnum<$t> for $enum_name {
-                fn value(&self) -> $t {
-                    *self as $t
-                }
-            }
-        )+
-    };
-}
+use ts_control_utils::{enums::BitEnum, impl_bit_enum};
 
 impl_bit_enum!(u32 => DigitalInputMod4, DigitalInputMod7, DigitalOutput);
 impl_bit_enum!(u16 =>

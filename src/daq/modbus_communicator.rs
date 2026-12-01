@@ -43,7 +43,7 @@ use crate::daq::{
     power_grid_monitor::PowerGridMonitor, recirculation_pump::RecirculationPump,
 };
 
-use crate::utility::{calculate_modbus_crc_and_update_frame, verify_modbus_crc};
+use ts_control_utils::utility::{calculate_modbus_crc_and_update_frame, verify_modbus_crc};
 
 pub struct ModbusCommunicator {
     // Cyclic redundancy check (CRC) calculator for the Modbus communication.

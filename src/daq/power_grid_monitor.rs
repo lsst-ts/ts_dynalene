@@ -22,7 +22,7 @@
 use crate::constants::{
     NUM_REGISTER_POWER_GRID_MONITOR, UNEXPECTED_VALUE_POWER_GRID_MONITOR_POWER_FACTOR,
 };
-use crate::utility::get_values_from_u8_array;
+use ts_control_utils::utility::get_values_from_u8_array;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PowerGridMonitor {
