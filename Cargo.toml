@@ -25,4 +25,4 @@ log = "0.4.34"
 flexi_logger = { version = "0.31.10", features = ["async", "specfile"] }
 libc = { version = "0.2.191", optional = true}
 signal-hook = "0.4.6"
-clap = { version = "4.6.8", features = ["cargo"] }
+clap = { version = "4.6.8", features = ["cargo", "derive"] }
