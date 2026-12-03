@@ -68,8 +68,24 @@ impl CommandSchema {
     }
 
     /// Add a command to the schema.
+    ///
+    /// # Arguments
+    /// * `command` - Command to add to the schema.
     pub fn add_command(&mut self, command: Box<dyn Command + Send>) {
         self.commands.insert(command.id(), command);
+    }
+
+    /// Add a command to the schema and return the updated schema.
+    ///
+    /// # Arguments
+    /// * `command` - Command to add to the schema.
+    ///
+    /// # Returns
+    /// Updated command schema.
+    pub fn with_command(mut self, command: Box<dyn Command + Send>) -> Self {
+        self.commands.insert(command.id(), command);
+
+        self
     }
 
     /// Execute a command.
@@ -147,6 +163,15 @@ mod tests {
     #[test]
     fn test_new() {
         let schema = create_command_schema();
+
+        assert_eq!(schema.commands.len(), 2);
+    }
+
+    #[test]
+    fn test_with_command() {
+        let schema = CommandSchema::new()
+            .with_command(Box::new(CommandSwitchDigitalOutput))
+            .with_command(Box::new(CommandResetPierFan));
 
         assert_eq!(schema.commands.len(), 2);
     }

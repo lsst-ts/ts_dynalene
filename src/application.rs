@@ -20,7 +20,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 use flexi_logger::LoggerHandle;
-use log::info;
+use log::{error, info};
 use signal_hook::{
     consts::{SIGINT, SIGTERM},
     flag::register,
@@ -86,19 +86,28 @@ pub fn run(
     }
 
     // Run the processes
-    model.run_processes();
+    let processes_are_running = match model.run_processes() {
+        Ok(_) => true,
+        Err(err) => {
+            error!("Terminating the main loop due to the error when running the processes: {err}");
+            false
+        }
+    };
 
     // Run the main loop
-    while !model.stop.load(Ordering::Relaxed) {
-        model.step();
+    while processes_are_running && !model.stop.load(Ordering::Relaxed) {
+        if let Err(err) = model.step() {
+            error!("Terminating the main loop due to the error when stepping the model: {err}");
+            break;
+        }
     }
 
     info!("Stopping the Dynalene control system...");
 
-    // Stop the servers
+    // Stop the servers and processes
     model.stop();
 
-    // Wait for all the threads to stop and log the messages
+    // Wait for some time to log the messages from the stopping process.
     sleep(Duration::from_millis(1000));
     info!("Dynalene control system should be stopped.");
 }

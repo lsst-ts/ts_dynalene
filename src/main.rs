@@ -19,7 +19,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-use clap::{Arg, ArgAction, Command, value_parser};
+use clap::Parser;
 use flexi_logger::{
     Age, Cleanup, Criterion, DeferredNow, Duplicate, FileSpec, Logger, LoggerHandle, Naming,
     WriteMode,
@@ -37,38 +37,33 @@ use libc::{MCL_CURRENT, MCL_FUTURE, mlockall};
 #[cfg(feature = "realtime")]
 use std::io::Error;
 
+#[derive(Parser, Debug)]
+#[command(name = "control system", about = "Dynalene control system.")]
+struct Cli {
+    /// GUI command port to override the configuration file (0 = no override).
+    #[arg(long, default_value_t = 0)]
+    gui_command_port: i32,
+
+    /// GUI telemetry port to override the configuration file (0 = no override).
+    #[arg(long, default_value_t = 0)]
+    gui_telemetry_port: i32,
+
+    /// CSC command port to override the configuration file (0 = no override).
+    #[arg(long, default_value_t = 0)]
+    csc_command_port: i32,
+
+    /// CSC telemetry port to override the configuration file (0 = no override).
+    #[arg(long, default_value_t = 0)]
+    csc_telemetry_port: i32,
+
+    /// Run the simulation mode.
+    #[arg(short, long)]
+    simulate: bool,
+}
+
 fn main() {
     // Parse the command line arguments
-    let matches = Command::new("control system")
-        .about("Dynalene control system.")
-        .arg(
-            Arg::new("ports")
-                .short('p')
-                .long("ports")
-                .value_names(["GUI command port", "GUI telemetry port", "CSC command port", "CSC telemetry port"])
-                .help("Command and telemetry ports to override the configuration file. Default is 0, which means no override.")
-                .number_of_values(4)
-                .default_values(["0", "0", "0", "0"])
-                .value_parser(value_parser!(i32)),
-        )
-        .arg(
-            Arg::new("simulate")
-                .short('s')
-                .long("simulate")
-                .action(ArgAction::SetTrue)
-                .help("Run the simulation mode"),
-        )
-        .get_matches();
-
-    // Check the ports
-    let ports: Vec<i32> = matches
-        .get_many("ports")
-        .expect("There should be four ports.")
-        .copied()
-        .collect();
-
-    // Check the simulation mode
-    let is_simulation_mode = matches.get_flag("simulate");
+    let cli = Cli::parse();
 
     // Initiate the logger
     let config_file = Path::new("config/parameters_app.yaml");
@@ -96,6 +91,9 @@ fn main() {
         }
     }
 
+    // Check the simulation mode
+    let is_simulation_mode = cli.simulate;
+
     // Panic if we are not in the simulation mode
     // TODO: Remove this after we support running in the hardware mode.
     if !is_simulation_mode {
@@ -108,10 +106,10 @@ fn main() {
     application::run(
         logger_handle,
         is_simulation_mode,
-        ports[0],
-        ports[1],
-        ports[2],
-        ports[3],
+        cli.gui_command_port,
+        cli.gui_telemetry_port,
+        cli.csc_command_port,
+        cli.csc_telemetry_port,
     );
 }
 

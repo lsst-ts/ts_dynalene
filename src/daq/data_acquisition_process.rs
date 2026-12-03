@@ -94,14 +94,12 @@ impl DataAcquisitionProcess {
     /// # Returns
     /// Command schema.
     fn create_command_schema() -> CommandSchema {
-        let mut command_schema = CommandSchema::new();
-        command_schema.add_command(Box::new(CommandSwitchDigitalOutput));
-        command_schema.add_command(Box::new(CommandOpenPressureControlValve));
-        command_schema.add_command(Box::new(CommandOpenControlMixingValve));
-        command_schema.add_command(Box::new(CommandResetPierFan));
-        command_schema.add_command(Box::new(CommandSetChillerTemperature));
-
-        command_schema
+        CommandSchema::new()
+            .with_command(Box::new(CommandSwitchDigitalOutput))
+            .with_command(Box::new(CommandOpenPressureControlValve))
+            .with_command(Box::new(CommandOpenControlMixingValve))
+            .with_command(Box::new(CommandResetPierFan))
+            .with_command(Box::new(CommandSetChillerTemperature))
     }
 
     /// Create a sender and receiver to the data acquisition.

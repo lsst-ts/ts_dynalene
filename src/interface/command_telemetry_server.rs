@@ -343,7 +343,9 @@ mod tests {
 
         assert!(!server.are_connected());
 
-        // Create the clients to connect the servers
+        // Create the clients to connect the servers. We need to keep the
+        // _client_telemetry here to make sure the `TcpStream` is not dropped
+        // immediately.
         let (mut client_command, _client_telemetry) =
             create_tcp_clients(port_command, port_telemetry);
 

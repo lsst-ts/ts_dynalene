@@ -41,13 +41,8 @@ impl Status {
     /// # Returns
     /// A new status.
     pub fn new() -> Self {
-        let mut connections = HashMap::new();
-        [Commander::CSC, Commander::GUI].iter().for_each(|key| {
-            connections.insert(*key, false);
-        });
-
         Self {
-            connections,
+            connections: HashMap::from([(Commander::CSC, false), (Commander::GUI, false)]),
 
             digital_inputs_mod4: 0,
             digital_inputs_mod7: 0,
