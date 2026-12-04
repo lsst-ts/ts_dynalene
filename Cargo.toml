@@ -5,9 +5,11 @@ edition = "2024"
 
 [profile.dev]
 opt-level = 0
+panic = 'abort'
 
 [profile.release]
 opt-level = 3
+panic = 'abort'
 
 [features]
 realtime = ["dep:libc"]
