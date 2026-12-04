@@ -97,9 +97,7 @@ fn main() {
     {
         unsafe {
             if mlockall(MCL_CURRENT | MCL_FUTURE) != 0 {
-                let message = format!("Failed to lock the memory: {}.", Error::last_os_error());
-                error!("{}", message);
-                panic!("{}", message);
+                panic!("Failed to lock the memory: {}.", Error::last_os_error());
             }
         }
     }
@@ -110,9 +108,7 @@ fn main() {
     // Panic if we are not in the simulation mode
     // TODO: Remove this after we support running in the hardware mode.
     if !is_simulation_mode {
-        let message = String::from("The application must be run in simulation mode.");
-        error!("{}", message);
-        panic!("{}", message);
+        panic!("The application must be run in simulation mode.");
     }
 
     // Run the application
