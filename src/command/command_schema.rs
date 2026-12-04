@@ -24,6 +24,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 use crate::command::command_format::{CommandFormat, CommandId};
+use crate::controller::Controller;
 use crate::daq::data_acquisition::DataAcquisition;
 use crate::enums::CommandStatus;
 use crate::utility::acknowledge_command;
@@ -40,6 +41,7 @@ pub trait Command {
     /// # Arguments
     /// * `message` - Command message to execute.
     /// * `data_acquisition` - Data acquisition to execute the command.
+    /// * `controller` - Controller to execute the command.
     ///
     /// # Returns
     /// Command execution result. If failed, returns the failure reason.
@@ -47,6 +49,7 @@ pub trait Command {
         &self,
         message: &CommandFormat,
         data_acquisition: Option<&mut DataAcquisition>,
+        controller: Option<&mut Controller>,
     ) -> Result<(), String>;
 }
 
@@ -65,8 +68,24 @@ impl CommandSchema {
     }
 
     /// Add a command to the schema.
+    ///
+    /// # Arguments
+    /// * `command` - Command to add to the schema.
     pub fn add_command(&mut self, command: Box<dyn Command + Send>) {
         self.commands.insert(command.id(), command);
+    }
+
+    /// Add a command to the schema and return the updated schema.
+    ///
+    /// # Arguments
+    /// * `command` - Command to add to the schema.
+    ///
+    /// # Returns
+    /// Updated command schema.
+    pub fn with_command(mut self, command: Box<dyn Command + Send>) -> Self {
+        self.commands.insert(command.id(), command);
+
+        self
     }
 
     /// Execute a command.
@@ -74,6 +93,7 @@ impl CommandSchema {
     /// # Arguments
     /// * `message` - Command message to execute.
     /// * `data_acquisition` - Data acquisition to execute the command.
+    /// * `controller` - Controller to execute the command.
     ///
     /// # Returns
     /// Command execution result.
@@ -81,11 +101,12 @@ impl CommandSchema {
         &self,
         message: &CommandFormat,
         data_acquisition: Option<&mut DataAcquisition>,
+        controller: Option<&mut Controller>,
     ) -> Value {
         let tag_id = message.payload.get_tag_id();
         let sequence_id = message.sequence_id;
         if let Some(command) = self.commands.get(&CommandId::from(&message.payload)) {
-            return match command.execute(message, data_acquisition) {
+            return match command.execute(message, data_acquisition, controller) {
                 Ok(_) => {
                     acknowledge_command(Some(tag_id), CommandStatus::Success, sequence_id, None)
                 }
@@ -147,6 +168,15 @@ mod tests {
     }
 
     #[test]
+    fn test_with_command() {
+        let schema = CommandSchema::new()
+            .with_command(Box::new(CommandSwitchDigitalOutput))
+            .with_command(Box::new(CommandResetPierFan));
+
+        assert_eq!(schema.commands.len(), 2);
+    }
+
+    #[test]
     fn test_execute_fail() {
         let schema = create_command_schema();
 
@@ -158,6 +188,7 @@ mod tests {
                 "parameters": {"idx": 0, "percentage": 50.0}
             }))
             .unwrap(),
+            None,
             None,
         );
 
@@ -174,6 +205,7 @@ mod tests {
                 "parameters": {"bit": 0b100000000, "status": true}
             }))
             .unwrap(),
+            None,
             None,
         );
 
@@ -193,6 +225,7 @@ mod tests {
             }))
             .unwrap(),
             Some(&mut data_acquisition),
+            None,
         );
 
         assert_eq!(
@@ -215,6 +248,7 @@ mod tests {
             }))
             .unwrap(),
             Some(&mut data_acquisition),
+            None,
         );
 
         assert_eq!(
@@ -231,6 +265,7 @@ mod tests {
             }))
             .unwrap(),
             Some(&mut data_acquisition),
+            None,
         );
 
         assert_eq!(
