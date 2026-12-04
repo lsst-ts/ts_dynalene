@@ -24,9 +24,12 @@ use flexi_logger::{
     Age, Cleanup, Criterion, DeferredNow, Duplicate, FileSpec, Logger, LoggerHandle, Naming,
     WriteMode,
 };
-use log::{Record, error, info};
+use log::{Record, error, info, logger};
 use std::io::Write;
+use std::panic::set_hook;
 use std::path::Path;
+use std::thread::sleep;
+use std::time::Duration;
 
 use run_dynalene::application;
 use ts_control_utils::utility::get_parameter;
@@ -78,6 +81,16 @@ fn main() {
     if let Ok(level_filter) = logger_handle.current_max_level() {
         info!("Log level: {}.", level_filter);
     }
+
+    // Capture panics and log them before exiting
+    set_hook(Box::new(|panic_info| {
+        error!("Application panicked: {}", panic_info);
+
+        logger().flush();
+
+        // Sleep some time for the background logging thread to drain
+        sleep(Duration::from_millis(100));
+    }));
 
     // Lock memory to prevent latency spikes from paging
     #[cfg(feature = "realtime")]

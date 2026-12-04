@@ -437,10 +437,7 @@ impl Model {
                     // Configure the spawned thread itself as realtime before
                     // starting the data acquisition process.
                     if pthread_setschedparam(pthread_self(), SCHED_FIFO, &param) != 0 {
-                        let message =
-                            "Failed to set the realtime scheduler for data acquisition thread.";
-                        error!("{}", message);
-                        panic!("{}", message);
+                        panic!("Failed to set the realtime scheduler for data acquisition thread.");
                     }
                     daq.run();
                 });
