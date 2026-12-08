@@ -28,7 +28,7 @@ use crate::command::command_format::CommandFormat;
 use crate::constants::BOUND_SYNC_CHANNEL;
 use crate::enums::CommandStatus;
 use crate::utility::{acknowledge_command, get_message_name, get_message_sequence_id};
-use ts_control_utils::tcp_server::TcpServer;
+use ts_control_utils::{tcp_client_server_common::TcpClientServerCommon, tcp_server::TcpServer};
 
 pub struct CommandServer {
     // Sender of the messages to the TCP/IP.

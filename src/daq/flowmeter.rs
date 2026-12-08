@@ -20,7 +20,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 use crate::constants::NUM_REGISTER_FLOWMETER;
-use crate::utility::get_values_from_u8_array;
+use ts_control_utils::utility::get_values_from_u8_array;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Flowmeter {
