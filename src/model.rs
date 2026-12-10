@@ -827,6 +827,7 @@ impl Model {
 mod tests {
     use super::*;
 
+    use std::io::Read;
     use std::net::{Shutdown, TcpStream};
     use std::sync::atomic::Ordering;
     use std::thread::sleep;
@@ -873,6 +874,23 @@ mod tests {
         }
 
         messages
+    }
+
+    // Drain the remaining messages (such as the events) in the client's
+    // receive buffer. Closing a socket with unread data makes some OS (such as
+    // Windows) send the RST instead of FIN to the server, which will not be
+    // treated as a disconnection by the server.
+    fn drain_client(client: &mut TcpStream) {
+        client
+            .set_read_timeout(Some(Duration::from_millis(MAX_TIMEOUT)))
+            .expect("Tcp stream should set the read timeout.");
+
+        let mut buffer = [0; 1024];
+        while let Ok(size) = client.read(&mut buffer) {
+            if size == 0 {
+                break;
+            }
+        }
     }
 
     fn wait_for_command_result_and_reset(model: &mut Model) {
@@ -1210,6 +1228,8 @@ mod tests {
 
             let messages = consume_welcome_messages(&model, &mut client_command);
             assert_eq!(messages.len(), 4);
+
+            drain_client(&mut client_command);
 
             // Client disconnects the servers
             let _ = client_command.shutdown(Shutdown::Both);
