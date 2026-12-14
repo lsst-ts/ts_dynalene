@@ -126,6 +126,8 @@ addresses_power_grid_monitor: [1, 2, 3]
 
 # For the addresses of the pier fans, see the app.vi in dynalene_system
 # LabVIEW project.
+# Any change here should be consistent with the "NUM_PIER_FAN" in the
+# constants.rs file.
 #
 # For pier fan 01, the running is decided by cabinet_control_and_status.K3.
 # For pier fan 02, the running is decided by cabinet_control_and_status.K4.
@@ -163,3 +165,50 @@ tank_level_distance_full: [120.0, 120.0]
 
 # The distances for the empty level of the tank. The unit is millimeters.
 tank_level_distance_empty: [980.0, 980.0]
+
+# Flowmeters and temperature sensors used in the calculation of the thermal
+# power dissipation.
+#
+# Flowmeter addresses need to be consistent with "addresses_flowmeter_bus_0",
+# "addresses_flowmeter_bus_1", and "addresses_flowmeter_bus_2".
+#
+# Temperature sensor addresses need to be consistent with
+# "addresses_temperature_hub_0", "addresses_temperature_hub_1", and
+# "addresses_temperature_hub_2".
+#
+# For the details, see the ThermalPowerDissipationCalculator.calculate().
+
+# Flowmeter addresses: [FS03, FS04, FS20, FS21, FS25].
+thermal_power_dissipation_addresses_flowmeter: [3, 4, 20, 21, 25]
+
+# Temperature sensors of [TS02, TS04, TS21, TS23, TS25, TS27].
+thermal_power_dissipation_indices_from_process_temperature: [1, 3, 9, 11, 13, 15]
+
+# Temperature sensors of [TS01, TS03, TS20, TS22, TS24, TS26].
+thermal_power_dissipation_indices_to_process_temperature: [0, 2, 8, 10, 12, 14]
+
+# PID controller parameters. The terms are in the order of [Kp, Ki, Kd].
+# CMV: Control Mixing Valve
+# PCV: Pressure Control Valve
+
+# PID controller output limit.
+pid_output_limit: 100.0
+
+# PID controller limits for all loops. The order is [Kp, Ki, Kd].
+pid_gain_limits: [100.0, 100.0, 100.0]
+
+# This is the temperature control loop of the client A (TMA).
+pid_cmv1: [1.0, 0.0, 0.0]
+
+# This is the temperature control loop of the client B (test area).
+pid_cmv2: [1.0, 0.0, 0.0]
+
+# This is the pressure control loop of the client A (TMA).
+pid_pcv1: [1.0, 0.0, 0.0]
+
+# This is the pressure control loop of the client B (test area).
+pid_pcv2: [1.0, 0.0, 0.0]
+
+# This is the temperature control loop of the exhaust air.
+# Must run always to dissipate heat.
+pid_cmv20: [1.0, 0.0, 0.0]
