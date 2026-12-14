@@ -24,7 +24,7 @@ use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::time::Duration;
 
 use crate::constants::BOUND_SYNC_CHANNEL;
-use ts_control_utils::tcp_server::TcpServer;
+use ts_control_utils::{tcp_client_server_common::TcpClientServerCommon, tcp_server::TcpServer};
 
 pub struct TelemetryServer {
     // Sender of the messages to the TCP/IP.

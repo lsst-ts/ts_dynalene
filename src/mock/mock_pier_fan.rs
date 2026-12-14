@@ -41,7 +41,7 @@ use crate::mock::mock_constants::{
     PLANT_PIER_FAN_MODULE_TEMPERATURE, PLANT_PIER_FAN_MOTOR_TEMPERATURE,
     PLANT_PIER_FAN_REF_DC_LINK_CURRENT, PLANT_PIER_FAN_REF_DC_LINK_VOLTAGE,
 };
-use crate::utility::calculate_modbus_crc_and_update_frame;
+use ts_control_utils::utility::calculate_modbus_crc_and_update_frame;
 
 pub struct MockPierFan {
     // Cyclic redundancy check (CRC) calculator for the Modbus communication.

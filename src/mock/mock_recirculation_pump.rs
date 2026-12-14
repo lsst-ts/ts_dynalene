@@ -43,7 +43,7 @@ use crate::mock::mock_constants::{
     PLANT_PUMP_DATA_RELATIVE_PERFORMANCE, PLANT_PUMP_STATUS_PUMPS_PRESENT,
     PLANT_PUMP_STATUS_SYSTEM_ACTIVE_FUNCTIONS,
 };
-use crate::utility::calculate_modbus_crc_and_update_frame;
+use ts_control_utils::utility::calculate_modbus_crc_and_update_frame;
 
 pub struct MockRecirculationPump {
     // Cyclic redundancy check (CRC) calculator for the Modbus communication.

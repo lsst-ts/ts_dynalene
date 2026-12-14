@@ -24,7 +24,7 @@ use crate::constants::{
     MAX_VALUE_PIER_FAN_ACTUAL_SPEED, MAX_VALUE_PIER_FAN_DC_LINK_VOLTAGE_CURRENT,
     NUM_REGISTER_PIER_FAN_ACTUAL_SPEED, NUM_REGISTER_PIER_FAN_REFERENCE_VALUE_OF_DC_LINK_VOLTAGE,
 };
-use crate::utility::get_values_from_u8_array;
+use ts_control_utils::utility::get_values_from_u8_array;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PierFan {

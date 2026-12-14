@@ -27,7 +27,7 @@ use crate::constants::{
 use crate::enums::{
     AlarmWarningRecirculationPump, ControlModeRecirculationPump, OperationModeRecirculationPump,
 };
-use crate::utility::get_values_from_u8_array;
+use ts_control_utils::utility::get_values_from_u8_array;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RecirculationPumpCimConfiguration {

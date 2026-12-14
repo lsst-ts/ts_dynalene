@@ -27,7 +27,7 @@ use crate::mock::mock_constants::{
     PLANT_FLOWMETER_FLOW_RATE, PLANT_FLOWMETER_NEGATIVE_TOTALIZER, PLANT_FLOWMETER_NET_TOTALIZER,
     PLANT_FLOWMETER_POSITIVE_TOTALIZER, PLANT_FLOWMETER_SIGNAL_STRENGTH,
 };
-use crate::utility::calculate_modbus_crc_and_update_frame;
+use ts_control_utils::utility::calculate_modbus_crc_and_update_frame;
 
 pub struct MockFlowmeterGroup {
     // Cyclic redundancy check (CRC) calculator for the Modbus communication.
