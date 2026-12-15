@@ -27,6 +27,7 @@ pub mod application;
 pub mod command;
 pub mod config;
 pub mod constants;
+pub mod control;
 pub mod controller;
 pub mod daq;
 pub mod enums;
