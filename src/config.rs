@@ -22,7 +22,9 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use ts_control_utils::utility::{get_parameter, get_parameter_array};
+use ts_control_utils::utility::{get_index_from_array, get_parameter, get_parameter_array};
+
+use crate::enums::PidValve;
 
 #[derive(Debug, Default)]
 pub struct Config {
@@ -36,6 +38,12 @@ pub struct Config {
     pub ports_chiller: Vec<i32>,
     // Tank levels.
     pub tank_levels: HashMap<String, Vec<f64>>,
+    // Thermal power dissipation addresses and indices.
+    pub thermal_power_dissipation: HashMap<String, Vec<usize>>,
+    // PID controller output limit.
+    pub pid_limit_output: f64,
+    // PID controller parameters in the order of [Kp, Ki, Kd].
+    pub pids: HashMap<String, Vec<f64>>,
 }
 
 impl Config {
@@ -43,17 +51,65 @@ impl Config {
     ///
     /// # Returns
     /// A new config object.
+    ///
+    /// # Panics
+    /// This function will panic if any of the required parameters cannot be
+    /// found in the configuration file.
     pub fn new() -> Self {
         let filepath = Path::new("config/parameters_app.yaml");
+
+        let addresses = Self::read_addresses(filepath);
+        let addresses_flowmeter: Vec<u8> =
+            ["flowmeter_bus_0", "flowmeter_bus_1", "flowmeter_bus_2"]
+                .iter()
+                .flat_map(|bus| addresses[*bus].iter())
+                .cloned()
+                .collect();
+
+        // Note we use the unwrap() here in the initialization to panic the
+        // application immediately if any of the indices cannot be found.
+        let thermal_addresses_flowmeter =
+            get_parameter_array(filepath, "thermal_power_dissipation_addresses_flowmeter");
+
+        let thermal_indices_flowmeter = thermal_addresses_flowmeter
+            .iter()
+            .map(|address| get_index_from_array(&addresses_flowmeter, &(*address as u8)).unwrap())
+            .collect();
+
         Self {
             frequency_loop: get_parameter(filepath, "frequency_loop"),
 
-            addresses: Self::read_addresses(filepath),
+            addresses,
 
             ips_chiller: get_parameter_array(filepath, "ips_chiller"),
             ports_chiller: get_parameter_array(filepath, "ports_chiller"),
 
             tank_levels: Self::read_tank_levels(filepath),
+
+            thermal_power_dissipation: HashMap::from([
+                (
+                    String::from("addresses_flowmeter"),
+                    thermal_addresses_flowmeter,
+                ),
+                (String::from("indices_flowmeter"), thermal_indices_flowmeter),
+                (
+                    String::from("indices_from_process_temperature"),
+                    get_parameter_array(
+                        filepath,
+                        "thermal_power_dissipation_indices_from_process_temperature",
+                    ),
+                ),
+                (
+                    String::from("indices_to_process_temperature"),
+                    get_parameter_array(
+                        filepath,
+                        "thermal_power_dissipation_indices_to_process_temperature",
+                    ),
+                ),
+            ]),
+
+            pid_limit_output: get_parameter(filepath, "pid_output_limit"),
+            pids: Self::read_pids(filepath),
         }
     }
 
@@ -65,54 +121,48 @@ impl Config {
     /// # Returns
     /// A HashMap containing addresses for various devices.
     fn read_addresses(filepath: &Path) -> HashMap<String, Vec<u8>> {
-        let mut addresses = HashMap::new();
-        addresses.insert(
-            "pressure_transducer_bus_0".to_string(),
-            get_parameter_array(filepath, "addresses_pressure_transducer_bus_0"),
-        );
-        addresses.insert(
-            "pressure_transducer_bus_1".to_string(),
-            get_parameter_array(filepath, "addresses_pressure_transducer_bus_1"),
-        );
-        addresses.insert(
-            "pressure_transducer_bus_2".to_string(),
-            get_parameter_array(filepath, "addresses_pressure_transducer_bus_2"),
-        );
-
-        addresses.insert(
-            "flowmeter_bus_0".to_string(),
-            get_parameter_array(filepath, "addresses_flowmeter_bus_0"),
-        );
-        addresses.insert(
-            "flowmeter_bus_1".to_string(),
-            get_parameter_array(filepath, "addresses_flowmeter_bus_1"),
-        );
-        addresses.insert(
-            "flowmeter_bus_2".to_string(),
-            get_parameter_array(filepath, "addresses_flowmeter_bus_2"),
-        );
-
-        addresses.insert(
-            "power_grid_monitor".to_string(),
-            get_parameter_array(filepath, "addresses_power_grid_monitor"),
-        );
-
-        addresses.insert(
-            "pier_fan".to_string(),
-            get_parameter_array(filepath, "addresses_pier_fan"),
-        );
-
-        addresses.insert(
-            "recirculation_pump".to_string(),
-            get_parameter_array(filepath, "addresses_recirculation_pump"),
-        );
-
-        addresses.insert(
-            "chiller".to_string(),
-            get_parameter_array(filepath, "addresses_chiller"),
-        );
-
-        addresses
+        HashMap::from([
+            (
+                String::from("pressure_transducer_bus_0"),
+                get_parameter_array(filepath, "addresses_pressure_transducer_bus_0"),
+            ),
+            (
+                String::from("pressure_transducer_bus_1"),
+                get_parameter_array(filepath, "addresses_pressure_transducer_bus_1"),
+            ),
+            (
+                String::from("pressure_transducer_bus_2"),
+                get_parameter_array(filepath, "addresses_pressure_transducer_bus_2"),
+            ),
+            (
+                String::from("flowmeter_bus_0"),
+                get_parameter_array(filepath, "addresses_flowmeter_bus_0"),
+            ),
+            (
+                String::from("flowmeter_bus_1"),
+                get_parameter_array(filepath, "addresses_flowmeter_bus_1"),
+            ),
+            (
+                String::from("flowmeter_bus_2"),
+                get_parameter_array(filepath, "addresses_flowmeter_bus_2"),
+            ),
+            (
+                String::from("power_grid_monitor"),
+                get_parameter_array(filepath, "addresses_power_grid_monitor"),
+            ),
+            (
+                String::from("pier_fan"),
+                get_parameter_array(filepath, "addresses_pier_fan"),
+            ),
+            (
+                String::from("recirculation_pump"),
+                get_parameter_array(filepath, "addresses_recirculation_pump"),
+            ),
+            (
+                String::from("chiller"),
+                get_parameter_array(filepath, "addresses_chiller"),
+            ),
+        ])
     }
 
     /// Read the tank levels from the configuration file.
@@ -123,21 +173,59 @@ impl Config {
     /// # Returns
     /// A HashMap containing tank level parameters.
     fn read_tank_levels(filepath: &Path) -> HashMap<String, Vec<f64>> {
-        let mut tank_levels = HashMap::new();
-        tank_levels.insert(
-            "sensor_max_range".to_string(),
-            get_parameter_array(filepath, "tank_level_sensor_max_range"),
-        );
-        tank_levels.insert(
-            "distance_full".to_string(),
-            get_parameter_array(filepath, "tank_level_distance_full"),
-        );
-        tank_levels.insert(
-            "distance_empty".to_string(),
-            get_parameter_array(filepath, "tank_level_distance_empty"),
-        );
+        HashMap::from([
+            (
+                String::from("sensor_max_range"),
+                get_parameter_array(filepath, "tank_level_sensor_max_range"),
+            ),
+            (
+                String::from("distance_full"),
+                get_parameter_array(filepath, "tank_level_distance_full"),
+            ),
+            (
+                String::from("distance_empty"),
+                get_parameter_array(filepath, "tank_level_distance_empty"),
+            ),
+        ])
+    }
 
-        tank_levels
+    /// Read the PID controller parameters from the configuration file.
+    ///
+    /// # Arguments
+    /// * `filepath` - Path to the configuration file.
+    ///
+    /// # Returns
+    /// A HashMap containing PID parameters in the order of [Kp, Ki, Kd]. The
+    /// "limits" key holds the limits shared by all loops. The other keys are
+    /// the control loops of the control mixing valves (CMV) and pressure
+    /// control valves (PCV).
+    fn read_pids(filepath: &Path) -> HashMap<String, Vec<f64>> {
+        HashMap::from([
+            (
+                String::from("limits"),
+                get_parameter_array(filepath, "pid_gain_limits"),
+            ),
+            (
+                String::from(PidValve::Cmv1.as_ref()),
+                get_parameter_array(filepath, "pid_cmv1"),
+            ),
+            (
+                String::from(PidValve::Cmv2.as_ref()),
+                get_parameter_array(filepath, "pid_cmv2"),
+            ),
+            (
+                String::from(PidValve::Pcv1.as_ref()),
+                get_parameter_array(filepath, "pid_pcv1"),
+            ),
+            (
+                String::from(PidValve::Pcv2.as_ref()),
+                get_parameter_array(filepath, "pid_pcv2"),
+            ),
+            (
+                String::from(PidValve::Cmv20.as_ref()),
+                get_parameter_array(filepath, "pid_cmv20"),
+            ),
+        ])
     }
 }
 
@@ -154,5 +242,14 @@ mod tests {
         assert_eq!(config.ips_chiller.len(), 2);
         assert_eq!(config.ports_chiller.len(), 2);
         assert_eq!(config.tank_levels.len(), 3);
+
+        assert_eq!(
+            config.thermal_power_dissipation["indices_flowmeter"],
+            [1, 5, 3, 7, 11]
+        );
+
+        assert_eq!(config.pids.len(), 6);
+        assert_eq!(config.pids["limits"], vec![100.0, 100.0, 100.0]);
+        assert_eq!(config.pids["cmv1"], vec![1.0, 0.0, 0.0]);
     }
 }
