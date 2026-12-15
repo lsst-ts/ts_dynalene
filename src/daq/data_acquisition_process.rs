@@ -19,7 +19,6 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-use log::{debug, info};
 use serde_json::Value;
 use std::sync::{
     Arc,
@@ -125,7 +124,7 @@ impl DataAcquisitionProcess {
 
     /// Run the data acquisition loop.
     pub fn run(&mut self) {
-        info!("Data acquisition loop is running.");
+        log::info!("Data acquisition loop is running.");
 
         // Counter of the debug message to avoid flooding the log.
         let frequency_loop = self.daq.config.frequency_loop;
@@ -175,7 +174,7 @@ impl DataAcquisitionProcess {
             let cycle_time = now.elapsed().as_millis() as u64;
 
             if counter_debug >= max_counter_debug {
-                debug!("Data acquisition process loop time: {} ms.", cycle_time);
+                log::debug!("Data acquisition process loop time: {} ms.", cycle_time);
 
                 counter_debug = 0;
             } else {
@@ -187,7 +186,7 @@ impl DataAcquisitionProcess {
             }
         }
 
-        info!("Data acquisition loop is stopped.");
+        log::info!("Data acquisition loop is stopped.");
     }
 
     /// Execute a command and check if it's an internal command.

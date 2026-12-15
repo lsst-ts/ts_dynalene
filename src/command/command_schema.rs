@@ -19,7 +19,6 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-use log::error;
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -111,7 +110,7 @@ impl CommandSchema {
                     acknowledge_command(Some(tag_id), CommandStatus::Success, sequence_id, None)
                 }
                 Err(fail_reason) => {
-                    error!("Command execution failed: {fail_reason}");
+                    log::error!("Command execution failed: {fail_reason}");
 
                     acknowledge_command(
                         Some(tag_id),
@@ -123,7 +122,7 @@ impl CommandSchema {
             };
         }
 
-        error!("Unknown command: {tag_id}.");
+        log::error!("Unknown command: {tag_id}.");
 
         acknowledge_command(
             Some(tag_id),
