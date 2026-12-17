@@ -50,6 +50,9 @@ pub enum CommandPayload {
     #[serde(rename = "cmd_resetPierFan")]
     #[strum(serialize = "cmd_resetPierFan")]
     ResetPierFan(ParametersResetPierFan),
+    #[serde(rename = "cmd_setPierFanSpeed")]
+    #[strum(serialize = "cmd_setPierFanSpeed")]
+    SetPierFanSpeed(ParametersSetPierFanSpeed),
     #[serde(rename = "cmd_setChillerTemperature")]
     #[strum(serialize = "cmd_setChillerTemperature")]
     SetChillerTemperature(ParametersSetChillerTemperature),
@@ -107,6 +110,15 @@ pub struct ParametersResetPierFan {
 }
 
 #[derive(Deserialize, PartialEq)]
+pub struct ParametersSetPierFanSpeed {
+    // The index of the pier fan (0-1)
+    pub idx: usize,
+    // The speed percentage to set for the pier fan (0.0 to 100.0). 0.0 means
+    // fully stopped. 100.0 means fully operational.
+    pub percentage: f64,
+}
+
+#[derive(Deserialize, PartialEq)]
 pub struct ParametersSetChillerTemperature {
     // The index of the chiller (0-1)
     pub idx: usize,
@@ -148,6 +160,12 @@ mod tests {
 
         let payload = CommandPayload::ResetPierFan(ParametersResetPierFan { idx: 0 });
         assert_eq!(payload.get_tag_id(), "cmd_resetPierFan");
+
+        let payload = CommandPayload::SetPierFanSpeed(ParametersSetPierFanSpeed {
+            idx: 0,
+            percentage: 50.0,
+        });
+        assert_eq!(payload.get_tag_id(), "cmd_setPierFanSpeed");
 
         let payload = CommandPayload::SetChillerTemperature(ParametersSetChillerTemperature {
             idx: 1,
