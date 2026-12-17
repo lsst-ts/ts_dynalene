@@ -26,8 +26,9 @@ use ts_control_utils::enums::BitEnum;
 use crate::config::Config;
 use crate::constants::{
     BYTES_HOLDING_REGISTER_RTU, BYTES_HOLDING_REGISTER_TCP, CODE_READ_HOLDING_REGISTERS,
-    CODE_WRITE_SINGLE_REGISTER, NUM_TEMPERATURE_CHANNEL, NUM_TEMPERATURE_HUB,
-    REGISTER_ADDRESS_CHILLER_TEMPERATURE_SETPOINT, REGISTER_ADDRESS_PIER_FAN_RESET,
+    CODE_WRITE_SINGLE_REGISTER, MAX_ANALOG_INPUT_OUTPUT, NUM_TEMPERATURE_CHANNEL,
+    NUM_TEMPERATURE_HUB, REGISTER_ADDRESS_CHILLER_TEMPERATURE_SETPOINT,
+    REGISTER_ADDRESS_PIER_FAN_RESET,
 };
 use crate::enums::{AnalogInput, AnalogOutput, DigitalInputMod4, DigitalInputMod7, DigitalOutput};
 use crate::mock::{
@@ -610,6 +611,12 @@ impl MockPlant {
             AnalogOutput::CommandValueCmv20 => {
                 self.analog_inputs[AnalogInput::ReadoutCmv20 as usize] = value;
             }
+            AnalogOutput::SpeedSlidePierFan1 => {
+                self.pier_fans[0].set_speed((value / MAX_ANALOG_INPUT_OUTPUT) as f32);
+            }
+            AnalogOutput::SpeedSlidePierFan2 => {
+                self.pier_fans[1].set_speed((value / MAX_ANALOG_INPUT_OUTPUT) as f32);
+            }
             _ => {
                 // Do nothing for the mock plant.
             }
@@ -1069,6 +1076,7 @@ mod tests {
     fn test_write_analog_output() {
         let mut plant = MockPlant::new();
 
+        // Check the valve
         let value = 55.0;
         plant.write_analog_output(AnalogOutput::CommandValueCmv2, value);
 
@@ -1079,6 +1087,30 @@ mod tests {
         assert_eq!(
             plant.analog_inputs[AnalogInput::ReadoutCmv2 as usize],
             value
+        );
+
+        // Check the pier fan speed
+        plant.write_analog_output(
+            AnalogOutput::SpeedSlidePierFan1,
+            0.5 * MAX_ANALOG_INPUT_OUTPUT,
+        );
+
+        let max_speed = plant.pier_fans[0].max_speed as f32;
+        assert_eq!(plant.pier_fans[0].pier_fan.actual_speed, 0.5 * max_speed);
+        assert_eq!(
+            plant.pier_fans[0].pier_fan.current_set_value,
+            0.5 * max_speed
+        );
+
+        plant.write_analog_output(
+            AnalogOutput::SpeedSlidePierFan2,
+            0.25 * MAX_ANALOG_INPUT_OUTPUT,
+        );
+
+        assert_eq!(plant.pier_fans[1].pier_fan.actual_speed, 0.25 * max_speed);
+        assert_eq!(
+            plant.pier_fans[1].pier_fan.current_set_value,
+            0.25 * max_speed
         );
     }
 
