@@ -2,6 +2,7 @@
 
 There are the following modules in the control system:
 
+- [control](#control)
 - [daq](#daq)
 - [interface](#interface)
 - [telemetry](#telemetry)
@@ -56,6 +57,23 @@ Controller ..> Event
 Controller ..> CommandFormat
 ```
 
+## Control
+
+The [control](../src/control/) module implements the control loop process:
+
+```mermaid
+classDiagram
+
+namespace main {
+  class Config
+  class EventQueue
+}
+
+ControlLoop *-- Config
+ControlLoop *-- EventQueue
+ControlLoop *-- PidController
+```
+
 ## Daq
 
 The [daq](../src/daq/) module implements the data acquisition process:
@@ -98,10 +116,15 @@ ModbusCommunicator ..> Chiller
 
 DataAcquisition *-- Config
 DataAcquisition *-- EventQueue
+DataAcquisition *-- ThermalPowerDissipationCalculator
 DataAcquisition *-- TelemetryDataAcquisition
 DataAcquisition "1" *-- "2" TankLevel
 DataAcquisition *-- ModbusCommunicator
 DataAcquisition o-- MockPlant
+
+ThermalPowerDissipationCalculator "1" *-- "2" Calculator
+
+Calculator "1" *-- "2" LinearFitter
 
 CommandSchema "1" *-- "n" CommandDataAcquisition
 CommandSchema ..> CommandFormat
