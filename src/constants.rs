@@ -102,6 +102,9 @@ pub const NUM_REGISTER_POWER_GRID_MONITOR: u16 = 112;
 // dynalene_system LabVIEW project.
 pub const UNEXPECTED_VALUE_POWER_GRID_MONITOR_POWER_FACTOR: f32 = 999.0;
 
+// Number of the pier fans.
+pub const NUM_PIER_FAN: usize = 2;
+
 // Register addresses of the pier fan. Note that the offset of reading holding
 // registers is 0 here.
 pub const REGISTER_ADDRESS_PIER_FAN_RESET: u16 = 0xD000;
@@ -196,3 +199,17 @@ pub const NUM_TANK: usize = 2;
 
 // Bound for the synchronous channel.
 pub const BOUND_SYNC_CHANNEL: usize = 100;
+
+// Coefficients for the thermal power dissipation calculator.
+// The order is [temperature_1, temperature_2, specific_heat_capacity_1,
+// specific_heat_capacity_2, density_1, density_2].
+// The unit of temperature is degrees Celsius, the unit of specific heat
+// capacity is kJ/kg*K, and the unit of density is kg/m^3.
+
+// # Dynalene HC20. See the svi_ThermalPwrDiss_DynCalcs.vi in the
+// # dynalene_system LabVIEW project.
+pub const COEFFICIENTS_DYNALENE: [f64; 6] = [-20.0, 210.0, 3.117, 3.66, 1258.0, 1139.0];
+
+// # Glycol 30%. See the svi_ThermalPwrDiss_GlyCalcs.vi in the
+// # dynalene_system LabVIEW project.
+pub const COEFFICIENTS_GLYCOL: [f64; 6] = [-10.0, 100.0, 3.541, 3.859, 1061.7, 1002.0];
