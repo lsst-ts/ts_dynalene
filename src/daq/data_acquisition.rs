@@ -19,7 +19,6 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-use log::warn;
 use ts_control_utils::enums::BitEnum;
 
 use crate::config::Config;
@@ -528,7 +527,7 @@ impl DataAcquisition {
             } else {
                 // TODO: After defining the error code, send the related error
                 // code event.
-                warn!(
+                log::warn!(
                     "Failed to read the temperature hub at index {}. Use the cached value instead.",
                     idx
                 );
@@ -576,7 +575,7 @@ impl DataAcquisition {
             } else {
                 // TODO: After defining the error code, send the related error
                 // code event.
-                warn!(
+                log::warn!(
                     "Failed to read the pressure transducer at index {}. Use the cached value instead.",
                     idx
                 );
@@ -619,9 +618,10 @@ impl DataAcquisition {
             } else {
                 // TODO: After defining the error code, send the related
                 // error code event.
-                warn!(
+                log::warn!(
                     "Pressure transducer address mismatch (expected: {}, got: {}).",
-                    address, address_response
+                    address,
+                    address_response
                 );
 
                 return None;
@@ -647,7 +647,7 @@ impl DataAcquisition {
                 None => {
                     // TODO: After defining the error code, send the related
                     // error code event.
-                    warn!(
+                    log::warn!(
                         "Failed to read the power grid monitor at address {}. Use the cached value instead.",
                         address
                     );
@@ -702,9 +702,10 @@ impl DataAcquisition {
             } else {
                 // TODO: After defining the error code, send the related
                 // error code event.
-                warn!(
+                log::warn!(
                     "Power grid monitor address mismatch (expected: {}, got: {}).",
-                    address, address_received
+                    address,
+                    address_received
                 );
 
                 return None;
@@ -753,7 +754,7 @@ impl DataAcquisition {
                 None => {
                     // TODO: After defining the error code, send the related
                     // error code event.
-                    warn!(
+                    log::warn!(
                         "Failed to read the flowmeter at address {}. Use the cached value instead.",
                         address_request
                     );
@@ -806,9 +807,10 @@ impl DataAcquisition {
             } else {
                 // TODO: After defining the error code, send the related
                 // error code event.
-                warn!(
+                log::warn!(
                     "Flowmeter address mismatch (expected: {}, got: {}).",
-                    address, address_received
+                    address,
+                    address_received
                 );
 
                 return None;
@@ -839,7 +841,7 @@ impl DataAcquisition {
                     None => {
                         // TODO: After defining the error code, send the
                         // related error code event.
-                        warn!(
+                        log::warn!(
                             "Failed to read the pier fan at address {}. Use the cached value instead.",
                             address
                         );
@@ -902,7 +904,7 @@ impl DataAcquisition {
             None => {
                 // TODO: After defining the error code, send the related error
                 // code event.
-                warn!(
+                log::warn!(
                     "Failed to read the max speed of the pier fan at address {}.",
                     address
                 );
@@ -919,7 +921,7 @@ impl DataAcquisition {
             None => {
                 // TODO: After defining the error code, send the related error
                 // code event.
-                warn!(
+                log::warn!(
                     "Failed to read the reference DC link voltage and current of the pier fan at address {}.",
                     address
                 );
@@ -940,9 +942,10 @@ impl DataAcquisition {
             } else {
                 // TODO: After defining the error code, send the related
                 // error code event.
-                warn!(
+                log::warn!(
                     "Pier fan address mismatch (expected: {}, got: {}).",
-                    address, address_received
+                    address,
+                    address_received
                 );
 
                 return None;
@@ -979,7 +982,7 @@ impl DataAcquisition {
                     None => {
                         // TODO: After defining the error code, send the
                         // related error code event.
-                        warn!(
+                        log::warn!(
                             "Failed to read the recirculation pump at address {}. Use the cached value instead.",
                             address
                         );
@@ -1041,9 +1044,10 @@ impl DataAcquisition {
             } else {
                 // TODO: After defining the error code, send the related
                 // error code event.
-                warn!(
+                log::warn!(
                     "Recirculation pump address mismatch (expected: {}, got: {}).",
-                    address, address_received
+                    address,
+                    address_received
                 );
 
                 return None;
@@ -1076,7 +1080,7 @@ impl DataAcquisition {
                     None => {
                         // TODO: After defining the error code, send the
                         // related error code event.
-                        warn!(
+                        log::warn!(
                             "Failed to read chiller at index {}. Use the cached value instead.",
                             idx
                         );
@@ -1137,9 +1141,12 @@ impl DataAcquisition {
             } else {
                 // TODO: After defining the error code, send the related
                 // error code event.
-                warn!(
+                log::warn!(
                     "Chiller transaction ID or unit ID mismatch (expected: ({}, {}), got: ({}, {})).",
-                    transaction_id, unit_id, transaction_id_received, unit_id_received
+                    transaction_id,
+                    unit_id,
+                    transaction_id_received,
+                    unit_id_received
                 );
 
                 return None;
@@ -1162,7 +1169,7 @@ impl DataAcquisition {
             } else {
                 // TODO: After defining the error code, send the related error
                 // code event.
-                warn!(
+                log::warn!(
                     "Failed to read the percentage of pressure control valve at index {}. Use the cached value instead.",
                     idx
                 );
@@ -1200,7 +1207,7 @@ impl DataAcquisition {
             } else {
                 // TODO: After defining the error code, send the related error
                 // code event.
-                warn!(
+                log::warn!(
                     "Failed to read the percentage of control mixing valve at index {}. Use the cached value instead.",
                     idx
                 );
@@ -1249,7 +1256,7 @@ impl DataAcquisition {
             } else {
                 // TODO: After defining the error code, send the related error
                 // code event.
-                warn!(
+                log::warn!(
                     "Failed to read the tank level for tank {}. Use the cached value instead.",
                     idx
                 );

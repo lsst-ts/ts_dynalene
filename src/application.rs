@@ -20,7 +20,6 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 use flexi_logger::LoggerHandle;
-use log::{error, info};
 use signal_hook::{
     consts::{SIGINT, SIGTERM},
     flag::register,
@@ -61,7 +60,7 @@ pub fn run(
     } else {
         "hardware mode"
     };
-    info!("Run the Dynalene control system in {mode}.");
+    log::info!("Run the Dynalene control system in {mode}.");
 
     // Decide the ports to the TCP/IP servers
     let config_file = Path::new("config/parameters_app.yaml");
@@ -89,7 +88,9 @@ pub fn run(
     let processes_are_running = match model.run_processes() {
         Ok(_) => true,
         Err(err) => {
-            error!("Terminating the main loop due to the error when running the processes: {err}");
+            log::error!(
+                "Terminating the main loop due to the error when running the processes: {err}"
+            );
             false
         }
     };
@@ -97,19 +98,21 @@ pub fn run(
     // Run the main loop
     while processes_are_running && !model.stop.load(Ordering::Relaxed) {
         if let Err(err) = model.step() {
-            error!("Terminating the main loop due to the error when stepping the model: {err}");
+            log::error!(
+                "Terminating the main loop due to the error when stepping the model: {err}"
+            );
             break;
         }
     }
 
-    info!("Stopping the Dynalene control system...");
+    log::info!("Stopping the Dynalene control system...");
 
     // Stop the servers and processes
     model.stop();
 
     // Wait for some time to log the messages from the stopping process.
     sleep(Duration::from_millis(1000));
-    info!("Dynalene control system should be stopped.");
+    log::info!("Dynalene control system should be stopped.");
 }
 
 /// Get the final ports.

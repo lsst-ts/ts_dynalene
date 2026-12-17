@@ -19,7 +19,6 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-use log::{debug, error, info};
 use serde_json::Value;
 use std::{
     collections::HashMap,
@@ -292,10 +291,10 @@ impl Model {
         self.ports
             .insert(String::from("csc_telemetry"), tcp_port_telemetry_csc);
 
-        info!(
+        log::info!(
             "GUI command port: {tcp_port_command_gui}, GUI telemetry port: {tcp_port_telemetry_gui}."
         );
-        info!(
+        log::info!(
             "CSC command port: {tcp_port_command_csc}, CSC telemetry port: {tcp_port_telemetry_csc}."
         );
 
@@ -574,7 +573,7 @@ impl Model {
             }
 
             Err(_) => {
-                info!("All senders to the model are dropped.")
+                log::info!("All senders to the model are dropped.")
             }
         }
 
@@ -594,7 +593,7 @@ impl Model {
         source: Commander,
         sender_to_tcp: &SyncSender<Vec<Value>>,
     ) {
-        debug!("Process the received message: {message}.");
+        log::debug!("Process the received message: {message}.");
 
         let name = get_message_name(&message);
         if name == "tcpIpConnected"
@@ -648,11 +647,11 @@ impl Model {
         sender_to_tcp: &SyncSender<Vec<Value>>,
     ) -> bool {
         let tag_id = command.payload.get_tag_id();
-        debug!("Process the received command: {tag_id}.",);
+        log::debug!("Process the received command: {tag_id}.",);
 
         // Fail the command if the source is CSC but the commander is GUI
         if (controller.commander == Commander::GUI) && (source == Commander::CSC) {
-            error!(
+            log::error!(
                 "The command {tag_id} from CSC is rejected because the current commander is GUI."
             );
             let _ = sender_to_tcp.try_send(vec![acknowledge_command(

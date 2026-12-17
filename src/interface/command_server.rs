@@ -19,7 +19,6 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-use log::info;
 use serde_json::{Value, from_str};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::time::Duration;
@@ -134,7 +133,7 @@ impl CommandServer {
                 // error if the receiver is disconnected.
                 let _ = command_server.sender_from_tcp.try_send(command);
             } else {
-                info!("Invalid command message: {message_received}.");
+                log::info!("Invalid command message: {message_received}.");
 
                 // Acknowledge the invalid command message if possible.
                 if let Ok(message) = from_str(&message_received) {

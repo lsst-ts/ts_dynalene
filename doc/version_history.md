@@ -1,5 +1,9 @@
 # Version History
 
+## 0.1.9
+
+- Modified the way to use the log level, such as using the `log::info!()` instead of `info!()`.
+
 ## 0.1.8
 
 - Adapted the `ts_control_utils` v0.2.0.

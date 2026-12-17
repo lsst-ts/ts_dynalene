@@ -19,7 +19,6 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-use log::info;
 use std::sync::mpsc::SyncSender;
 
 use crate::command::command_format::CommandFormat;
@@ -80,7 +79,7 @@ impl Controller {
         self.event_queue
             .add_event(Event::get_message_commander(commander));
 
-        info!("Commander set to {:?}.", commander);
+        log::info!("Commander set to {:?}.", commander);
 
         Ok(())
     }
@@ -96,7 +95,7 @@ impl Controller {
         if self.status.digital_inputs_mod4 != digital_inputs {
             self.status.digital_inputs_mod4 = digital_inputs;
 
-            info!(
+            log::info!(
                 "Digital inputs (Mod4, NI-9425) updated to {:#X}.",
                 digital_inputs
             );
@@ -118,7 +117,7 @@ impl Controller {
         if self.status.digital_inputs_mod7 != digital_inputs {
             self.status.digital_inputs_mod7 = digital_inputs;
 
-            info!(
+            log::info!(
                 "Digital inputs (Mod7, NI-9425) updated to {:#X}.",
                 digital_inputs
             );
@@ -140,7 +139,7 @@ impl Controller {
         if self.status.digital_outputs != digital_outputs {
             self.status.digital_outputs = digital_outputs;
 
-            info!(
+            log::info!(
                 "Digital outputs (Mod6, NI-9476) updated to {:#X}.",
                 digital_outputs
             );
