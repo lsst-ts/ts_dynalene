@@ -22,6 +22,7 @@ The followings are the commands:
 - CommandOpenPressureControlValve
 - CommandOpenControlMixingValve
 - CommandResetPierFan
+- CommandSetPierFanSpeed
 - CommandSetChillerTemperature
 
 See [here](../src/command/command_data_acquisition.rs) for the details.
