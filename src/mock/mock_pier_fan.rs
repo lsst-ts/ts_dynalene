@@ -110,6 +110,19 @@ impl MockPierFan {
         self.pier_fan.warning |= warning.bit_value()
     }
 
+    /// Set the speed of the pier fan.
+    ///
+    /// # Arguments
+    /// * `ratio` - The ratio of the maximum speed (0.0 to 1.0). The value
+    ///   will be clamped to this range.
+    pub fn set_speed(&mut self, ratio: f32) {
+        let speed: f32 = ratio.clamp(0.0, 1.0) * (self.max_speed as f32);
+
+        // Assume the fan reaches the set value immediately.
+        self.pier_fan.current_set_value = speed;
+        self.pier_fan.actual_speed = speed;
+    }
+
     /// Reset the error.
     pub fn reset(&mut self) {
         self.pier_fan.motor_status = 0;
@@ -353,6 +366,27 @@ mod tests {
         mock_pier_fan.add_warning(WarningPierFan::ElectronicsTemperatureHigh);
 
         assert_eq!(mock_pier_fan.pier_fan.warning, expected_warning);
+    }
+
+    #[test]
+    fn test_set_speed() {
+        let mut mock_pier_fan = MockPierFan::new(12);
+
+        mock_pier_fan.set_speed(0.5);
+
+        let expected = (mock_pier_fan.max_speed as f32) * 0.5;
+        assert_eq!(mock_pier_fan.pier_fan.current_set_value, expected);
+        assert_eq!(mock_pier_fan.pier_fan.actual_speed, expected);
+
+        // Out of range values are clamped.
+        mock_pier_fan.set_speed(1.5);
+        assert_eq!(
+            mock_pier_fan.pier_fan.actual_speed,
+            mock_pier_fan.max_speed as f32
+        );
+
+        mock_pier_fan.set_speed(-0.5);
+        assert_eq!(mock_pier_fan.pier_fan.actual_speed, 0.0);
     }
 
     #[test]
