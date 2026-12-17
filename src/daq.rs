@@ -28,3 +28,4 @@ pub mod pier_fan;
 pub mod power_grid_monitor;
 pub mod recirculation_pump;
 pub mod tank_level;
+pub mod thermal_power_dissipation_calculator;
