@@ -23,13 +23,13 @@ use ts_control_utils::enums::BitEnum;
 
 use crate::config::Config;
 use crate::constants::{
-    MAX_ANALOG_INPUT_OUTPUT, NUM_TANK, NUM_TEMPERATURE_CHANNEL, NUM_TEMPERATURE_HUB,
-    NUMS_FLOWMETER, NUMS_PRESSURE_TRANSDUCER,
+    COEFFICIENTS_DYNALENE, COEFFICIENTS_GLYCOL, MAX_ANALOG_INPUT_OUTPUT, NUM_PIER_FAN, NUM_TANK,
+    NUM_TEMPERATURE_CHANNEL, NUM_TEMPERATURE_HUB, NUMS_FLOWMETER, NUMS_PRESSURE_TRANSDUCER,
 };
 use crate::daq::{
     chiller::Chiller, flowmeter::Flowmeter, modbus_communicator::ModbusCommunicator,
     pier_fan::PierFan, power_grid_monitor::PowerGridMonitor, recirculation_pump::RecirculationPump,
-    tank_level::TankLevel,
+    tank_level::TankLevel, thermal_power_dissipation_calculator::ThermalPowerDissipationCalculator,
 };
 use crate::enums::{AnalogInput, AnalogOutput, DigitalInputMod4, DigitalInputMod7, DigitalOutput};
 use crate::event_queue::EventQueue;
@@ -42,6 +42,8 @@ pub struct DataAcquisition {
     pub config: Config,
     // Events to publish
     pub event_queue: EventQueue,
+    // Thermal power dissipation calculator
+    thermal_power_dissipation_calculator: ThermalPowerDissipationCalculator,
     // Latest telemetry data
     latest_telemetry: TelemetryDataAcquisition,
     // Tank level sensors
@@ -80,6 +82,12 @@ impl DataAcquisition {
             config,
 
             event_queue: EventQueue::new(),
+
+            thermal_power_dissipation_calculator: ThermalPowerDissipationCalculator::new(
+                &COEFFICIENTS_DYNALENE,
+                &COEFFICIENTS_GLYCOL,
+            ),
+
             latest_telemetry: TelemetryDataAcquisition::new(),
 
             tank_levels,
@@ -304,6 +312,48 @@ impl DataAcquisition {
         }
     }
 
+    /// Set the speed of the specified pier fan.
+    ///
+    /// # Arguments
+    /// * `idx` - The index of the pier fan (0-1).
+    /// * `percentage` - The percentage to open the valve (0.0 to 100.0). 0.0
+    ///   means fully stopped. 100.0 means fully operational.
+    ///
+    /// # Returns
+    /// Ok if the pier fan speed is set successfully. Otherwise, Err with a
+    /// failure reason.
+    ///
+    /// # Panics
+    /// Panics if not in simulation mode.
+    pub fn set_pier_fan_speed(&mut self, idx: usize, percentage: f64) -> Result<(), String> {
+        if idx >= NUM_PIER_FAN {
+            return Err(String::from("Invalid pier fan index."));
+        }
+
+        if !self.is_valid_percentage(percentage) {
+            return Err(String::from("Percentage is not in [0, 100]."));
+        }
+
+        if self.is_enabled_pier_fan(idx, self.latest_telemetry.digital_inputs_mod7) {
+            let value = percentage.clamp(0.0, 100.0) / 100.0 * MAX_ANALOG_INPUT_OUTPUT;
+            if let Some(plant) = &mut self.plant {
+                let analog_output = if idx == 0 {
+                    &AnalogOutput::SpeedSlidePierFan1
+                } else {
+                    &AnalogOutput::SpeedSlidePierFan2
+                };
+
+                plant.write_analog_output(*analog_output, value);
+
+                Ok(())
+            } else {
+                panic!("Not implemented yet.");
+            }
+        } else {
+            Err(String::from("Pier fan is not enabled."))
+        }
+    }
+
     /// Set the temperature of the specified chiller.
     ///
     /// # Arguments
@@ -449,6 +499,9 @@ impl DataAcquisition {
             .tank_levels
             .insert("percentage".to_string(), percentages);
 
+        // Process the raw telemetry
+        self.process_telemetry(&mut telemetry);
+
         // Cache the latest telemetry data
         self.latest_telemetry = telemetry;
 
@@ -553,22 +606,17 @@ impl DataAcquisition {
         const INDEX_END_PRESSURE_TRANSDUCER_BUS_1: usize =
             NUMS_PRESSURE_TRANSDUCER[0] + NUMS_PRESSURE_TRANSDUCER[1];
         for idx in 0..num_sensors {
-            let bus;
-            let address_request;
-            match idx {
-                0..INDEX_END_PRESSURE_TRANSDUCER_BUS_0 => {
-                    bus = 0;
-                    address_request = addresses_bus_0[idx];
-                }
-                INDEX_END_PRESSURE_TRANSDUCER_BUS_0..INDEX_END_PRESSURE_TRANSDUCER_BUS_1 => {
-                    bus = 1;
-                    address_request = addresses_bus_1[idx - INDEX_END_PRESSURE_TRANSDUCER_BUS_0];
-                }
-                _ => {
-                    bus = 2;
-                    address_request = addresses_bus_2[idx - INDEX_END_PRESSURE_TRANSDUCER_BUS_1];
-                }
-            }
+            let (bus, address_request) = match idx {
+                0..INDEX_END_PRESSURE_TRANSDUCER_BUS_0 => (0, addresses_bus_0[idx]),
+                INDEX_END_PRESSURE_TRANSDUCER_BUS_0..INDEX_END_PRESSURE_TRANSDUCER_BUS_1 => (
+                    1,
+                    addresses_bus_1[idx - INDEX_END_PRESSURE_TRANSDUCER_BUS_0],
+                ),
+                _ => (
+                    2,
+                    addresses_bus_2[idx - INDEX_END_PRESSURE_TRANSDUCER_BUS_1],
+                ),
+            };
 
             if let Some(pressure) = self.read_pressure(bus, address_request) {
                 pressures[idx] = pressure as f64;
@@ -601,11 +649,7 @@ impl DataAcquisition {
 
         let frame_response;
         if let Some(plant) = &self.plant {
-            if let Some(reading) = plant.request_sensor_pressure(bus, &frame_request) {
-                frame_response = reading;
-            } else {
-                return None;
-            }
+            frame_response = plant.request_sensor_pressure(bus, &frame_request)?;
         } else {
             panic!("Not implemented yet.");
         }
@@ -683,11 +727,7 @@ impl DataAcquisition {
 
         let frame_response;
         if let Some(plant) = &self.plant {
-            if let Some(reading) = plant.request_power_grid_monitor(&frame_request) {
-                frame_response = reading;
-            } else {
-                return None;
-            }
+            frame_response = plant.request_power_grid_monitor(&frame_request)?;
         } else {
             panic!("Not implemented yet.");
         }
@@ -730,22 +770,13 @@ impl DataAcquisition {
         const INDEX_END_FLOWMETER_BUS_0: usize = NUMS_FLOWMETER[0];
         const INDEX_END_FLOWMETER_BUS_1: usize = NUMS_FLOWMETER[0] + NUMS_FLOWMETER[1];
         for idx in 0..num_sensors {
-            let bus;
-            let address_request;
-            match idx {
-                0..INDEX_END_FLOWMETER_BUS_0 => {
-                    bus = 0;
-                    address_request = addresses_bus_0[idx];
-                }
+            let (bus, address_request) = match idx {
+                0..INDEX_END_FLOWMETER_BUS_0 => (0, addresses_bus_0[idx]),
                 INDEX_END_FLOWMETER_BUS_0..INDEX_END_FLOWMETER_BUS_1 => {
-                    bus = 1;
-                    address_request = addresses_bus_1[idx - INDEX_END_FLOWMETER_BUS_0];
+                    (1, addresses_bus_1[idx - INDEX_END_FLOWMETER_BUS_0])
                 }
-                _ => {
-                    bus = 2;
-                    address_request = addresses_bus_2[idx - INDEX_END_FLOWMETER_BUS_1];
-                }
-            }
+                _ => (2, addresses_bus_2[idx - INDEX_END_FLOWMETER_BUS_1]),
+            };
 
             match self.read_flowmeter(bus, address_request) {
                 Some(flowmeter) => {
@@ -760,8 +791,8 @@ impl DataAcquisition {
                     );
 
                     match self.latest_telemetry.flowmeters.get(idx) {
-                        Some(power_grid_monitor) => {
-                            flowmeters.push(power_grid_monitor.clone());
+                        Some(flowmeter) => {
+                            flowmeters.push(flowmeter.clone());
                         }
                         None => {
                             flowmeters.push(Flowmeter::new(0));
@@ -791,11 +822,7 @@ impl DataAcquisition {
 
         let frame_response;
         if let Some(plant) = &self.plant {
-            if let Some(reading) = plant.request_sensor_flowmeter(bus, &frame_request) {
-                frame_response = reading;
-            } else {
-                return None;
-            }
+            frame_response = plant.request_sensor_flowmeter(bus, &frame_request)?;
         } else {
             panic!("Not implemented yet.");
         }
@@ -886,11 +913,8 @@ impl DataAcquisition {
         let mut frame_responses = Vec::new();
         if let Some(plant) = &mut self.plant {
             for frame_request in &frame_requests {
-                if let Some(reading) = plant.request_pier_fan(frame_request) {
-                    frame_responses.push(reading);
-                } else {
-                    return None;
-                }
+                let reading = plant.request_pier_fan(frame_request)?;
+                frame_responses.push(reading);
             }
         } else {
             panic!("Not implemented yet.");
@@ -1022,11 +1046,8 @@ impl DataAcquisition {
         let mut frame_responses = Vec::new();
         if let Some(plant) = &mut self.plant {
             for frame_request in &frame_requests {
-                if let Some(reading) = plant.request_recirculation_pump(frame_request) {
-                    frame_responses.push(reading);
-                } else {
-                    return None;
-                }
+                let reading = plant.request_recirculation_pump(frame_request)?;
+                frame_responses.push(reading);
             }
         } else {
             panic!("Not implemented yet.");
@@ -1124,11 +1145,7 @@ impl DataAcquisition {
 
         let frame_response;
         if let Some(plant) = &mut self.plant {
-            if let Some(reading) = plant.request_chiller(idx, &frame_request) {
-                frame_response = reading;
-            } else {
-                return None;
-            }
+            frame_response = plant.request_chiller(idx, &frame_request)?;
         } else {
             panic!("Not implemented yet.");
         }
@@ -1316,6 +1333,75 @@ impl DataAcquisition {
 
         Some(value / MAX_ANALOG_INPUT_OUTPUT * 100.0)
     }
+
+    /// Process the raw telemetry.
+    ///
+    /// # Notes
+    /// The thermal power dissipation is calculated for [TMA, test area,
+    /// chiller 1, chiller 2, exhaust air]. If any required temperature or
+    /// flow rate item of a process is 0.0, the status of that process is
+    /// false and its thermal power dissipation is 0.0.
+    ///
+    /// # Arguments
+    /// * `telemetry` - The telemetry to process.
+    fn process_telemetry(&self, telemetry: &mut TelemetryDataAcquisition) {
+        let thermal_power_dissipation = &self.config.thermal_power_dissipation;
+
+        let addresses_flowmeter = &thermal_power_dissipation["addresses_flowmeter"];
+        let indices_flowmeter = &thermal_power_dissipation["indices_flowmeter"];
+        let indices_from_process_temperature =
+            &thermal_power_dissipation["indices_from_process_temperature"];
+        let indices_to_process_temperature =
+            &thermal_power_dissipation["indices_to_process_temperature"];
+
+        let to_process_flow_rates: Vec<f64> = indices_flowmeter
+            .iter()
+            .zip(addresses_flowmeter.iter())
+            .map(|(idx, address)| {
+                telemetry.flowmeters.get(*idx).map_or(0.0, |flowmeter| {
+                    if (flowmeter.address as usize) == *address {
+                        flowmeter.flow_rate as f64
+                    } else {
+                        0.0
+                    }
+                })
+            })
+            .collect();
+
+        let from_process_temperatures: Vec<f64> = indices_from_process_temperature
+            .iter()
+            .map(|idx| telemetry.temperatures[*idx])
+            .collect();
+
+        let to_process_temperatures: Vec<f64> = indices_to_process_temperature
+            .iter()
+            .map(|idx| telemetry.temperatures[*idx])
+            .collect();
+
+        // Each process uses the flow rate at the same index, and the
+        // temperatures at the same index. The exhaust air uses the
+        // temperatures at the indices 4 and 5 in addition.
+        let is_valid = |values: &[f64]| values.iter().all(|value| *value != 0.0);
+        let statuses: Vec<bool> = (0..addresses_flowmeter.len())
+            .map(|idx| {
+                let indices_temperature = if idx == 4 { 4..6 } else { idx..(idx + 1) };
+
+                (to_process_flow_rates[idx] != 0.0)
+                    && is_valid(&from_process_temperatures[indices_temperature.clone()])
+                    && is_valid(&to_process_temperatures[indices_temperature])
+            })
+            .collect();
+
+        telemetry.thermal_power_dissipation = self
+            .thermal_power_dissipation_calculator
+            .calculate(
+                &to_process_flow_rates,
+                &from_process_temperatures,
+                &to_process_temperatures,
+                &statuses,
+            )
+            .to_vec();
+    }
 }
 
 #[cfg(test)]
@@ -1328,7 +1414,9 @@ mod tests {
 
     use crate::constants::{NUM_CMV, NUM_PCV};
     use crate::enums::DigitalInputMod4;
-    use crate::mock::mock_constants::{PLANT_PRESSURE, PLANT_TEMPERATURE};
+    use crate::mock::mock_constants::{
+        PLANT_PIER_FAN_MAX_SPEED, PLANT_PRESSURE, PLANT_TEMPERATURE,
+    };
     use crate::telemetry::telemetry_default::TelemetryDefault;
 
     const EPSILON: f64 = 1e-6;
@@ -1537,6 +1625,46 @@ mod tests {
     }
 
     #[test]
+    fn test_set_pier_fan_speed() {
+        let mut data_acquisition = DataAcquisition::new(true);
+
+        // Should fail because the pier fan index is invalid.
+        assert_eq!(
+            data_acquisition.set_pier_fan_speed(2, 50.0),
+            Err(String::from("Invalid pier fan index."))
+        );
+
+        // Should fail because the percentage is not in the valid range.
+        assert_eq!(
+            data_acquisition.set_pier_fan_speed(0, 101.0),
+            Err(String::from("Percentage is not in [0, 100]."))
+        );
+        assert_eq!(
+            data_acquisition.set_pier_fan_speed(0, -1.0),
+            Err(String::from("Percentage is not in [0, 100]."))
+        );
+
+        // Valid indices but not enabled
+        assert_eq!(
+            data_acquisition.set_pier_fan_speed(0, 50.0),
+            Err(String::from("Pier fan is not enabled."))
+        );
+        assert_eq!(
+            data_acquisition.set_pier_fan_speed(1, 75.0),
+            Err(String::from("Pier fan is not enabled."))
+        );
+
+        // Valid indices and enabled
+        data_acquisition.latest_telemetry.digital_inputs_mod7 |=
+            DigitalInputMod7::StatusK3.bit_value();
+        data_acquisition.latest_telemetry.digital_inputs_mod7 |=
+            DigitalInputMod7::StatusK4.bit_value();
+
+        assert!(data_acquisition.set_pier_fan_speed(0, 50.0).is_ok());
+        assert!(data_acquisition.set_pier_fan_speed(1, 75.0).is_ok());
+    }
+
+    #[test]
     fn test_set_chiller_temperature() {
         let mut data_acquisition = DataAcquisition::new(true);
 
@@ -1667,6 +1795,7 @@ mod tests {
 
         assert_eq!(telemetry.temperatures[0], PLANT_TEMPERATURE as f64);
         assert_eq!(telemetry.pressures[0], PLANT_PRESSURE as f64);
+        assert_eq!(telemetry.thermal_power_dissipation[0], 0.0);
 
         assert_eq!(telemetry.power_grid_monitors[0].address, 1);
         assert_eq!(telemetry.flowmeters[0].address, 1);
@@ -1688,7 +1817,22 @@ mod tests {
         // Check the messages
         let messages = telemetry.get_messages(2);
 
-        assert_eq!(messages.len(), 31);
+        assert_eq!(messages.len(), 32);
+
+        // Set the speed of pier fans
+        for idx in 0..NUM_PIER_FAN {
+            assert!(data_acquisition.set_pier_fan_speed(idx, percentage).is_ok());
+        }
+
+        let telemetry_updated = data_acquisition.get_telemetry();
+
+        for idx in 0..NUM_PIER_FAN {
+            assert_relative_eq!(
+                telemetry_updated.pier_fans[idx].actual_speed,
+                ((PLANT_PIER_FAN_MAX_SPEED as f64) * percentage / 100.0) as f32,
+                epsilon = (EPSILON as f32)
+            );
+        }
     }
 
     #[test]
@@ -1941,5 +2085,89 @@ mod tests {
             assert_eq!(distance_to_full, 263.1773);
             assert_relative_eq!(remaining_percentage, 69.3979884, epsilon = EPSILON);
         }
+    }
+
+    #[test]
+    fn test_process_telemetry() {
+        let data_acquisition = DataAcquisition::new(true);
+
+        // All flow rates and temperatures are set to non-zero values
+        let mut telemetry = TelemetryDataAcquisition::new();
+        telemetry.temperatures = (0..telemetry.temperatures.len())
+            .map(|idx| 10.0 + idx as f64)
+            .collect();
+
+        telemetry.flowmeters = ["flowmeter_bus_0", "flowmeter_bus_1", "flowmeter_bus_2"]
+            .iter()
+            .flat_map(|bus| data_acquisition.config.addresses[*bus].iter())
+            .map(|address| {
+                let mut flowmeter = Flowmeter::new(*address);
+                flowmeter.flow_rate = 100.0 + *address as f32;
+                flowmeter
+            })
+            .collect();
+
+        data_acquisition.process_telemetry(&mut telemetry);
+
+        let flowmeters = &telemetry.flowmeters;
+        let flow_rate = |idx: usize| flowmeters[idx].flow_rate as f64;
+
+        let temperatures = &telemetry.temperatures;
+        let expected = data_acquisition
+            .thermal_power_dissipation_calculator
+            .calculate(
+                &[
+                    flow_rate(1),
+                    flow_rate(5),
+                    flow_rate(3),
+                    flow_rate(7),
+                    flow_rate(11),
+                ],
+                &[
+                    temperatures[1],
+                    temperatures[3],
+                    temperatures[9],
+                    temperatures[11],
+                    temperatures[13],
+                    temperatures[15],
+                ],
+                &[
+                    temperatures[0],
+                    temperatures[2],
+                    temperatures[8],
+                    temperatures[10],
+                    temperatures[12],
+                    temperatures[14],
+                ],
+                &[true; 5],
+            );
+
+        assert_relative_eq_vector(&telemetry.thermal_power_dissipation, &expected, EPSILON);
+        assert!(expected.iter().all(|value| *value != 0.0));
+
+        // Zero flow rate of FS03 (TMA), zero temperature of TS04 (test area),
+        // zero temperature of TS22 (chiller 2), and zero temperature of TS27
+        // (exhaust air).
+        telemetry
+            .flowmeters
+            .iter_mut()
+            .find(|flowmeter| flowmeter.address == 3)
+            .unwrap()
+            .flow_rate = 0.0;
+        telemetry.temperatures[3] = 0.0;
+        telemetry.temperatures[10] = 0.0;
+        telemetry.temperatures[15] = 0.0;
+
+        data_acquisition.process_telemetry(&mut telemetry);
+
+        assert_eq!(telemetry.thermal_power_dissipation[0], 0.0);
+        assert_eq!(telemetry.thermal_power_dissipation[1], 0.0);
+        assert_relative_eq!(
+            telemetry.thermal_power_dissipation[2],
+            expected[2],
+            epsilon = EPSILON
+        );
+        assert_eq!(telemetry.thermal_power_dissipation[3], 0.0);
+        assert_eq!(telemetry.thermal_power_dissipation[4], 0.0);
     }
 }
