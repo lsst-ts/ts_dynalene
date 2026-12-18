@@ -62,6 +62,9 @@ pub struct TelemetryDataAcquisition {
     pub percentages_cmv: Vec<f64>,
     // Tank levels.
     pub tank_levels: HashMap<String, Vec<f64>>,
+    // Thermal power dissipation in kilowatts (kW). The order is:
+    // [TMA, test area, chiller 1, chiller 2, exhaust air].
+    pub thermal_power_dissipation: Vec<f64>,
     // Digital inputs (Mod4, NI-9425).
     pub digital_inputs_mod4: u32,
     // Digital inputs (Mod7, NI-9425).
@@ -77,6 +80,7 @@ impl TelemetryDefault for TelemetryDataAcquisition {
             self.get_message_pressure(digit),
             self.get_message_valve(digit),
             self.get_message_tank_level(digit),
+            self.get_message_thermal_power_dissipation(digit),
         ];
 
         for flowmeter in &self.flowmeters {
@@ -169,6 +173,7 @@ impl TelemetryDataAcquisition {
             percentages_pcv: vec![0.0; NUM_PCV],
             percentages_cmv: vec![0.0; NUM_CMV],
             tank_levels: Self::initialize_dict_vector(&["distance", "percentage"], 0.0, NUM_TANK),
+            thermal_power_dissipation: vec![0.0; 5],
 
             digital_inputs_mod4: 0,
             digital_inputs_mod7: 0,
@@ -212,6 +217,22 @@ impl TelemetryDataAcquisition {
             //  "addresses_pressure_transducer_bus_2"] assigned in
             // "parameters_app.yaml".
             "pressureItem": self.round_vector(&self.pressures, digit),
+        })
+    }
+
+    /// Get the message of the thermal power dissipation.
+    ///
+    /// # Arguments
+    /// * `digit` - The number of digits after the decimal point.
+    ///
+    /// # Returns
+    /// The message of the thermal power dissipation.
+    fn get_message_thermal_power_dissipation(&self, digit: i32) -> Value {
+        json!({
+            "id": "thermalPowerDissipation",
+            // Unit is kilowatts (kW). The order is:
+            // [TMA, test area, chiller 1, chiller 2, exhaust air].
+            "dissipation": self.round_vector(&self.thermal_power_dissipation, digit),
         })
     }
 
@@ -541,7 +562,7 @@ mod tests {
         // No special devices
         let messages_no_device = telemetry.get_messages(2);
 
-        assert_eq!(messages_no_device.len(), 4);
+        assert_eq!(messages_no_device.len(), 5);
 
         // Add the special device with zero addresses
         telemetry.flowmeters.push(Flowmeter::new(0));
@@ -554,7 +575,7 @@ mod tests {
 
         let messages_with_device_address_zero = telemetry.get_messages(2);
 
-        assert_eq!(messages_with_device_address_zero.len(), 4);
+        assert_eq!(messages_with_device_address_zero.len(), 5);
 
         // Add the special device with non-zero addresses
         telemetry.flowmeters.push(Flowmeter::new(1));
@@ -573,7 +594,7 @@ mod tests {
 
         let messages_with_device_address_non_zero = telemetry.get_messages(2);
 
-        assert_eq!(messages_with_device_address_non_zero.len(), 12);
+        assert_eq!(messages_with_device_address_non_zero.len(), 13);
     }
 
     #[test]
@@ -926,6 +947,22 @@ mod tests {
         assert_eq!(
             from_value::<Vec<f64>>(message["percentage"].clone()).unwrap(),
             vec![50.57; NUM_TANK]
+        );
+    }
+
+    #[test]
+    fn test_get_message_thermal_power_dissipation() {
+        let mut telemetry = TelemetryDataAcquisition::new();
+
+        let num = telemetry.thermal_power_dissipation.len();
+        telemetry.thermal_power_dissipation = vec![12.345; num];
+
+        let message = telemetry.get_message_thermal_power_dissipation(2);
+
+        assert_eq!(message["id"], "thermalPowerDissipation");
+        assert_eq!(
+            from_value::<Vec<f64>>(message["dissipation"].clone()).unwrap(),
+            vec![12.35; num]
         );
     }
 }
