@@ -212,3 +212,8 @@ pid_pcv2: [1.0, 0.0, 0.0]
 # This is the temperature control loop of the exhaust air.
 # Must run always to dissipate heat.
 pid_cmv20: [1.0, 0.0, 0.0]
+
+# Stale limit of the data reading. If we failed to read the data within this
+# limit, the cached data will be used. Otherwise, the default value (e.g., 0.0)
+# will be used. Each new reading will reset the stale timer.
+stale_limit: 20
