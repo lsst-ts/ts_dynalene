@@ -44,6 +44,8 @@ pub struct Config {
     pub pid_limit_output: f64,
     // PID controller parameters in the order of [Kp, Ki, Kd].
     pub pids: HashMap<String, Vec<f64>>,
+    // Stale limit of the data reading.
+    pub stale_limit: i32,
 }
 
 impl Config {
@@ -110,6 +112,8 @@ impl Config {
 
             pid_limit_output: get_parameter(filepath, "pid_output_limit"),
             pids: Self::read_pids(filepath),
+
+            stale_limit: get_parameter(filepath, "stale_limit"),
         }
     }
 
@@ -243,6 +247,7 @@ mod tests {
         assert_eq!(config.ports_chiller.len(), 2);
         assert_eq!(config.tank_levels.len(), 3);
 
+        assert_eq!(config.thermal_power_dissipation.len(), 4);
         assert_eq!(
             config.thermal_power_dissipation["indices_flowmeter"],
             [1, 5, 3, 7, 11]
@@ -251,5 +256,7 @@ mod tests {
         assert_eq!(config.pids.len(), 6);
         assert_eq!(config.pids["limits"], vec![100.0, 100.0, 100.0]);
         assert_eq!(config.pids["cmv1"], vec![1.0, 0.0, 0.0]);
+
+        assert_eq!(config.stale_limit, 20);
     }
 }
