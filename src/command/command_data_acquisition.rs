@@ -118,6 +118,28 @@ impl Command for CommandResetPierFan {
     }
 }
 
+/// Command to set the pier fan speed.
+pub struct CommandSetPierFanSpeed;
+impl Command for CommandSetPierFanSpeed {
+    fn id(&self) -> CommandId {
+        CommandId::SetPierFanSpeed
+    }
+
+    fn execute(
+        &self,
+        message: &CommandFormat,
+        data_acquisition: Option<&mut DataAcquisition>,
+        _controller: Option<&mut Controller>,
+    ) -> Result<(), String> {
+        if let CommandPayload::SetPierFanSpeed(parameters) = &message.payload {
+            let system = data_acquisition.ok_or("Missing data acquisition.")?;
+            system.set_pier_fan_speed(parameters.idx, parameters.percentage)
+        } else {
+            Err(String::from("Unexpected command payload."))
+        }
+    }
+}
+
 /// Command to set the chiller temperature.
 pub struct CommandSetChillerTemperature;
 impl Command for CommandSetChillerTemperature {
@@ -242,6 +264,28 @@ mod tests {
                     None,
                 )
                 .is_ok()
+        );
+    }
+
+    #[test]
+    fn test_command_set_pier_fan_speed() {
+        let mut data_acquisition = DataAcquisition::new(true);
+
+        let command = CommandSetPierFanSpeed;
+
+        assert_eq!(command.id(), CommandId::SetPierFanSpeed);
+        assert_eq!(
+            command.execute(
+                &from_value(json!({
+                    "id": "cmd_setPierFanSpeed",
+                    "sequence_id": 1,
+                    "parameters": {"idx": 0, "percentage": 50.0}
+                }))
+                .unwrap(),
+                Some(&mut data_acquisition),
+                None,
+            ),
+            Err(String::from("Pier fan is not enabled.")),
         );
     }
 

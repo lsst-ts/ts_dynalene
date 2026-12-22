@@ -23,13 +23,14 @@ use ts_control_utils::enums::BitEnum;
 
 use crate::config::Config;
 use crate::constants::{
-    MAX_ANALOG_INPUT_OUTPUT, NUM_TANK, NUM_TEMPERATURE_CHANNEL, NUM_TEMPERATURE_HUB,
-    NUMS_FLOWMETER, NUMS_PRESSURE_TRANSDUCER,
+    COEFFICIENTS_DYNALENE, COEFFICIENTS_GLYCOL, MAX_ANALOG_INPUT_OUTPUT, NUM_PIER_FAN, NUM_TANK,
+    NUM_TEMPERATURE_CHANNEL, NUM_TEMPERATURE_HUB, NUMS_FLOWMETER, NUMS_PRESSURE_TRANSDUCER,
 };
 use crate::daq::{
     chiller::Chiller, flowmeter::Flowmeter, modbus_communicator::ModbusCommunicator,
     pier_fan::PierFan, power_grid_monitor::PowerGridMonitor, recirculation_pump::RecirculationPump,
-    tank_level::TankLevel,
+    stale_timer::StaleTimer, tank_level::TankLevel,
+    thermal_power_dissipation_calculator::ThermalPowerDissipationCalculator,
 };
 use crate::enums::{AnalogInput, AnalogOutput, DigitalInputMod4, DigitalInputMod7, DigitalOutput};
 use crate::event_queue::EventQueue;
@@ -42,8 +43,12 @@ pub struct DataAcquisition {
     pub config: Config,
     // Events to publish
     pub event_queue: EventQueue,
+    // Thermal power dissipation calculator
+    thermal_power_dissipation_calculator: ThermalPowerDissipationCalculator,
     // Latest telemetry data
     latest_telemetry: TelemetryDataAcquisition,
+    // Stale timer of the telemetry readings
+    stale_timer: StaleTimer,
     // Tank level sensors
     tank_levels: Vec<TankLevel>,
     // Modbus communicator
@@ -67,6 +72,7 @@ impl DataAcquisition {
     pub fn new(is_simulation_mode: bool) -> Self {
         // Tank level sensors
         let config = Config::new();
+        let stale_timer = StaleTimer::new(&config.addresses, config.stale_limit);
         let tank_levels = Self::get_tank_levels(&config);
 
         // Plant model
@@ -80,7 +86,14 @@ impl DataAcquisition {
             config,
 
             event_queue: EventQueue::new(),
+
+            thermal_power_dissipation_calculator: ThermalPowerDissipationCalculator::new(
+                &COEFFICIENTS_DYNALENE,
+                &COEFFICIENTS_GLYCOL,
+            ),
+
             latest_telemetry: TelemetryDataAcquisition::new(),
+            stale_timer,
 
             tank_levels,
 
@@ -304,6 +317,48 @@ impl DataAcquisition {
         }
     }
 
+    /// Set the speed of the specified pier fan.
+    ///
+    /// # Arguments
+    /// * `idx` - The index of the pier fan (0-1).
+    /// * `percentage` - The percentage to open the valve (0.0 to 100.0). 0.0
+    ///   means fully stopped. 100.0 means fully operational.
+    ///
+    /// # Returns
+    /// Ok if the pier fan speed is set successfully. Otherwise, Err with a
+    /// failure reason.
+    ///
+    /// # Panics
+    /// Panics if not in simulation mode.
+    pub fn set_pier_fan_speed(&mut self, idx: usize, percentage: f64) -> Result<(), String> {
+        if idx >= NUM_PIER_FAN {
+            return Err(String::from("Invalid pier fan index."));
+        }
+
+        if !self.is_valid_percentage(percentage) {
+            return Err(String::from("Percentage is not in [0, 100]."));
+        }
+
+        if self.is_enabled_pier_fan(idx, self.latest_telemetry.digital_inputs_mod7) {
+            let value = percentage.clamp(0.0, 100.0) / 100.0 * MAX_ANALOG_INPUT_OUTPUT;
+            if let Some(plant) = &mut self.plant {
+                let analog_output = if idx == 0 {
+                    AnalogOutput::SpeedSlidePierFan1
+                } else {
+                    AnalogOutput::SpeedSlidePierFan2
+                };
+
+                plant.write_analog_output(analog_output, value);
+
+                Ok(())
+            } else {
+                panic!("Not implemented yet.");
+            }
+        } else {
+            Err(String::from("Pier fan is not enabled."))
+        }
+    }
+
     /// Set the temperature of the specified chiller.
     ///
     /// # Arguments
@@ -449,6 +504,9 @@ impl DataAcquisition {
             .tank_levels
             .insert("percentage".to_string(), percentages);
 
+        // Process the raw telemetry
+        self.process_telemetry(&mut telemetry);
+
         // Cache the latest telemetry data
         self.latest_telemetry = telemetry;
 
@@ -507,7 +565,7 @@ impl DataAcquisition {
     ///
     /// # Panics
     /// Panics if not in simulation mode.
-    fn read_temperatures(&self) -> Vec<f64> {
+    fn read_temperatures(&mut self) -> Vec<f64> {
         let mut temperatures = self.latest_telemetry.temperatures.clone();
         for idx in 0..NUM_TEMPERATURE_HUB {
             let mut frame_response = Vec::new();
@@ -519,18 +577,23 @@ impl DataAcquisition {
                 panic!("Not implemented yet.");
             }
 
+            let channels = (idx * NUM_TEMPERATURE_CHANNEL)..((idx + 1) * NUM_TEMPERATURE_CHANNEL);
             if let Some(values) = self.modbus.read_temperature_from_frame(&frame_response) {
                 let values_f64: Vec<f64> = values.iter().map(|value| *value as f64).collect();
-                temperatures
-                    [(idx * NUM_TEMPERATURE_CHANNEL)..((idx + 1) * NUM_TEMPERATURE_CHANNEL)]
-                    .copy_from_slice(&values_f64);
+                temperatures[channels].copy_from_slice(&values_f64);
+
+                self.stale_timer.temperature_hubs.reset(idx);
             } else {
-                // TODO: After defining the error code, send the related error
-                // code event.
-                log::warn!(
-                    "Failed to read the temperature hub at index {}. Use the cached value instead.",
-                    idx
-                );
+                if self.stale_timer.temperature_hubs.fail(idx) {
+                    // TODO: After defining the error code, send the related error
+                    // code event.
+                    log::warn!(
+                        "Failed to read the temperature hub at index {}. Use the cached value instead.",
+                        idx
+                    );
+                } else {
+                    temperatures[channels].fill(0.0);
+                }
             }
         }
 
@@ -541,7 +604,7 @@ impl DataAcquisition {
     ///
     /// # Returns
     /// A vector containing the pressures in PSI.
-    fn read_pressures(&self) -> Vec<f64> {
+    fn read_pressures(&mut self) -> Vec<f64> {
         let mut pressures = self.latest_telemetry.pressures.clone();
 
         let addresses_bus_0 = &self.config.addresses["pressure_transducer_bus_0"];
@@ -553,32 +616,33 @@ impl DataAcquisition {
         const INDEX_END_PRESSURE_TRANSDUCER_BUS_1: usize =
             NUMS_PRESSURE_TRANSDUCER[0] + NUMS_PRESSURE_TRANSDUCER[1];
         for idx in 0..num_sensors {
-            let bus;
-            let address_request;
-            match idx {
-                0..INDEX_END_PRESSURE_TRANSDUCER_BUS_0 => {
-                    bus = 0;
-                    address_request = addresses_bus_0[idx];
-                }
-                INDEX_END_PRESSURE_TRANSDUCER_BUS_0..INDEX_END_PRESSURE_TRANSDUCER_BUS_1 => {
-                    bus = 1;
-                    address_request = addresses_bus_1[idx - INDEX_END_PRESSURE_TRANSDUCER_BUS_0];
-                }
-                _ => {
-                    bus = 2;
-                    address_request = addresses_bus_2[idx - INDEX_END_PRESSURE_TRANSDUCER_BUS_1];
-                }
-            }
+            let (bus, address_request) = match idx {
+                0..INDEX_END_PRESSURE_TRANSDUCER_BUS_0 => (0, addresses_bus_0[idx]),
+                INDEX_END_PRESSURE_TRANSDUCER_BUS_0..INDEX_END_PRESSURE_TRANSDUCER_BUS_1 => (
+                    1,
+                    addresses_bus_1[idx - INDEX_END_PRESSURE_TRANSDUCER_BUS_0],
+                ),
+                _ => (
+                    2,
+                    addresses_bus_2[idx - INDEX_END_PRESSURE_TRANSDUCER_BUS_1],
+                ),
+            };
 
             if let Some(pressure) = self.read_pressure(bus, address_request) {
                 pressures[idx] = pressure as f64;
+
+                self.stale_timer.pressures.reset(idx);
             } else {
-                // TODO: After defining the error code, send the related error
-                // code event.
-                log::warn!(
-                    "Failed to read the pressure transducer at index {}. Use the cached value instead.",
-                    idx
-                );
+                if self.stale_timer.pressures.fail(idx) {
+                    // TODO: After defining the error code, send the related
+                    // error code event.
+                    log::warn!(
+                        "Failed to read the pressure transducer at index {}. Use the cached value instead.",
+                        idx
+                    );
+                } else {
+                    pressures[idx] = 0.0;
+                }
             }
         }
 
@@ -601,11 +665,7 @@ impl DataAcquisition {
 
         let frame_response;
         if let Some(plant) = &self.plant {
-            if let Some(reading) = plant.request_sensor_pressure(bus, &frame_request) {
-                frame_response = reading;
-            } else {
-                return None;
-            }
+            frame_response = plant.request_sensor_pressure(bus, &frame_request)?;
         } else {
             panic!("Not implemented yet.");
         }
@@ -635,7 +695,7 @@ impl DataAcquisition {
     ///
     /// # Returns
     /// A vector containing the power grid monitor data.
-    fn read_power_grid_monitors(&self) -> Vec<PowerGridMonitor> {
+    fn read_power_grid_monitors(&mut self) -> Vec<PowerGridMonitor> {
         let mut power_grid_monitors = Vec::new();
 
         let addresses = &self.config.addresses["power_grid_monitor"];
@@ -643,23 +703,27 @@ impl DataAcquisition {
             match self.read_power_grid_monitor(*address) {
                 Some(power_grid_monitor) => {
                     power_grid_monitors.push(power_grid_monitor);
+
+                    self.stale_timer.power_grid_monitors.reset(idx);
                 }
                 None => {
-                    // TODO: After defining the error code, send the related
-                    // error code event.
-                    log::warn!(
-                        "Failed to read the power grid monitor at address {}. Use the cached value instead.",
-                        address
-                    );
+                    let power_grid_monitor = if self.stale_timer.power_grid_monitors.fail(idx) {
+                        // TODO: After defining the error code, send the related
+                        // error code event.
+                        log::warn!(
+                            "Failed to read the power grid monitor at address {address}. Use the cached value instead."
+                        );
 
-                    match self.latest_telemetry.power_grid_monitors.get(idx) {
-                        Some(power_grid_monitor) => {
-                            power_grid_monitors.push(power_grid_monitor.clone());
-                        }
-                        None => {
-                            power_grid_monitors.push(PowerGridMonitor::new(0));
-                        }
-                    }
+                        self.latest_telemetry
+                            .power_grid_monitors
+                            .get(idx)
+                            .cloned()
+                            .unwrap_or_else(|| PowerGridMonitor::new(0))
+                    } else {
+                        PowerGridMonitor::new(0)
+                    };
+
+                    power_grid_monitors.push(power_grid_monitor);
                 }
             }
         }
@@ -683,11 +747,7 @@ impl DataAcquisition {
 
         let frame_response;
         if let Some(plant) = &self.plant {
-            if let Some(reading) = plant.request_power_grid_monitor(&frame_request) {
-                frame_response = reading;
-            } else {
-                return None;
-            }
+            frame_response = plant.request_power_grid_monitor(&frame_request)?;
         } else {
             panic!("Not implemented yet.");
         }
@@ -719,7 +779,7 @@ impl DataAcquisition {
     ///
     /// # Returns
     /// A vector containing the flowmeter data.
-    fn read_flowmeters(&self) -> Vec<Flowmeter> {
+    fn read_flowmeters(&mut self) -> Vec<Flowmeter> {
         let mut flowmeters = Vec::new();
 
         let addresses_bus_0 = &self.config.addresses["flowmeter_bus_0"];
@@ -730,43 +790,39 @@ impl DataAcquisition {
         const INDEX_END_FLOWMETER_BUS_0: usize = NUMS_FLOWMETER[0];
         const INDEX_END_FLOWMETER_BUS_1: usize = NUMS_FLOWMETER[0] + NUMS_FLOWMETER[1];
         for idx in 0..num_sensors {
-            let bus;
-            let address_request;
-            match idx {
-                0..INDEX_END_FLOWMETER_BUS_0 => {
-                    bus = 0;
-                    address_request = addresses_bus_0[idx];
-                }
+            let (bus, address_request) = match idx {
+                0..INDEX_END_FLOWMETER_BUS_0 => (0, addresses_bus_0[idx]),
                 INDEX_END_FLOWMETER_BUS_0..INDEX_END_FLOWMETER_BUS_1 => {
-                    bus = 1;
-                    address_request = addresses_bus_1[idx - INDEX_END_FLOWMETER_BUS_0];
+                    (1, addresses_bus_1[idx - INDEX_END_FLOWMETER_BUS_0])
                 }
-                _ => {
-                    bus = 2;
-                    address_request = addresses_bus_2[idx - INDEX_END_FLOWMETER_BUS_1];
-                }
-            }
+                _ => (2, addresses_bus_2[idx - INDEX_END_FLOWMETER_BUS_1]),
+            };
 
             match self.read_flowmeter(bus, address_request) {
                 Some(flowmeter) => {
                     flowmeters.push(flowmeter);
+
+                    self.stale_timer.flowmeters.reset(idx);
                 }
                 None => {
-                    // TODO: After defining the error code, send the related
-                    // error code event.
-                    log::warn!(
-                        "Failed to read the flowmeter at address {}. Use the cached value instead.",
-                        address_request
-                    );
+                    let flowmeter = if self.stale_timer.flowmeters.fail(idx) {
+                        // TODO: After defining the error code, send the related
+                        // error code event.
+                        log::warn!(
+                            "Failed to read the flowmeter at address {}. Use the cached value instead.",
+                            address_request
+                        );
 
-                    match self.latest_telemetry.flowmeters.get(idx) {
-                        Some(power_grid_monitor) => {
-                            flowmeters.push(power_grid_monitor.clone());
-                        }
-                        None => {
-                            flowmeters.push(Flowmeter::new(0));
-                        }
-                    }
+                        self.latest_telemetry
+                            .flowmeters
+                            .get(idx)
+                            .cloned()
+                            .unwrap_or_else(|| Flowmeter::new(0))
+                    } else {
+                        Flowmeter::new(0)
+                    };
+
+                    flowmeters.push(flowmeter);
                 }
             }
         }
@@ -791,11 +847,7 @@ impl DataAcquisition {
 
         let frame_response;
         if let Some(plant) = &self.plant {
-            if let Some(reading) = plant.request_sensor_flowmeter(bus, &frame_request) {
-                frame_response = reading;
-            } else {
-                return None;
-            }
+            frame_response = plant.request_sensor_flowmeter(bus, &frame_request)?;
         } else {
             panic!("Not implemented yet.");
         }
@@ -837,23 +889,28 @@ impl DataAcquisition {
                 match self.read_pier_fan(address) {
                     Some(pier_fan) => {
                         pier_fans.push(pier_fan);
+
+                        self.stale_timer.pier_fans.reset(idx);
                     }
                     None => {
-                        // TODO: After defining the error code, send the
-                        // related error code event.
-                        log::warn!(
-                            "Failed to read the pier fan at address {}. Use the cached value instead.",
-                            address
-                        );
+                        let pier_fan = if self.stale_timer.pier_fans.fail(idx) {
+                            // TODO: After defining the error code, send the
+                            // related error code event.
+                            log::warn!(
+                                "Failed to read the pier fan at address {}. Use the cached value instead.",
+                                address
+                            );
 
-                        match self.latest_telemetry.pier_fans.get(idx) {
-                            Some(pier_fan) => {
-                                pier_fans.push(pier_fan.clone());
-                            }
-                            None => {
-                                pier_fans.push(PierFan::new(0));
-                            }
-                        }
+                            self.latest_telemetry
+                                .pier_fans
+                                .get(idx)
+                                .cloned()
+                                .unwrap_or_else(|| PierFan::new(0))
+                        } else {
+                            PierFan::new(0)
+                        };
+
+                        pier_fans.push(pier_fan);
                     }
                 }
             } else {
@@ -886,11 +943,8 @@ impl DataAcquisition {
         let mut frame_responses = Vec::new();
         if let Some(plant) = &mut self.plant {
             for frame_request in &frame_requests {
-                if let Some(reading) = plant.request_pier_fan(frame_request) {
-                    frame_responses.push(reading);
-                } else {
-                    return None;
-                }
+                let reading = plant.request_pier_fan(frame_request)?;
+                frame_responses.push(reading);
             }
         } else {
             panic!("Not implemented yet.");
@@ -978,23 +1032,28 @@ impl DataAcquisition {
                 match self.read_recirculation_pump(address) {
                     Some(recirculation_pump) => {
                         recirculation_pumps.push(recirculation_pump);
+
+                        self.stale_timer.recirculation_pumps.reset(idx);
                     }
                     None => {
-                        // TODO: After defining the error code, send the
-                        // related error code event.
-                        log::warn!(
-                            "Failed to read the recirculation pump at address {}. Use the cached value instead.",
-                            address
-                        );
+                        let recirculation_pump = if self.stale_timer.recirculation_pumps.fail(idx) {
+                            // TODO: After defining the error code, send the
+                            // related error code event.
+                            log::warn!(
+                                "Failed to read the recirculation pump at address {}. Use the cached value instead.",
+                                address
+                            );
 
-                        match self.latest_telemetry.recirculation_pumps.get(idx) {
-                            Some(recirculation_pump) => {
-                                recirculation_pumps.push(recirculation_pump.clone());
-                            }
-                            None => {
-                                recirculation_pumps.push(RecirculationPump::new(0));
-                            }
-                        }
+                            self.latest_telemetry
+                                .recirculation_pumps
+                                .get(idx)
+                                .cloned()
+                                .unwrap_or_else(|| RecirculationPump::new(0))
+                        } else {
+                            RecirculationPump::new(0)
+                        };
+
+                        recirculation_pumps.push(recirculation_pump);
                     }
                 }
             } else {
@@ -1022,11 +1081,8 @@ impl DataAcquisition {
         let mut frame_responses = Vec::new();
         if let Some(plant) = &mut self.plant {
             for frame_request in &frame_requests {
-                if let Some(reading) = plant.request_recirculation_pump(frame_request) {
-                    frame_responses.push(reading);
-                } else {
-                    return None;
-                }
+                let reading = plant.request_recirculation_pump(frame_request)?;
+                frame_responses.push(reading);
             }
         } else {
             panic!("Not implemented yet.");
@@ -1076,23 +1132,28 @@ impl DataAcquisition {
                 match self.read_chiller(idx, transaction_id, unit_id) {
                     Some(chiller) => {
                         chillers.push(chiller);
+
+                        self.stale_timer.chillers.reset(idx);
                     }
                     None => {
-                        // TODO: After defining the error code, send the
-                        // related error code event.
-                        log::warn!(
-                            "Failed to read chiller at index {}. Use the cached value instead.",
-                            idx
-                        );
+                        let chiller = if self.stale_timer.chillers.fail(idx) {
+                            // TODO: After defining the error code, send the
+                            // related error code event.
+                            log::warn!(
+                                "Failed to read chiller at index {}. Use the cached value instead.",
+                                idx
+                            );
 
-                        match self.latest_telemetry.chillers.get(idx) {
-                            Some(chiller) => {
-                                chillers.push(chiller.clone());
-                            }
-                            None => {
-                                chillers.push(Chiller::new(0));
-                            }
-                        }
+                            self.latest_telemetry
+                                .chillers
+                                .get(idx)
+                                .cloned()
+                                .unwrap_or_else(|| Chiller::new(0))
+                        } else {
+                            Chiller::new(0)
+                        };
+
+                        chillers.push(chiller);
                     }
                 }
             } else {
@@ -1124,11 +1185,7 @@ impl DataAcquisition {
 
         let frame_response;
         if let Some(plant) = &mut self.plant {
-            if let Some(reading) = plant.request_chiller(idx, &frame_request) {
-                frame_response = reading;
-            } else {
-                return None;
-            }
+            frame_response = plant.request_chiller(idx, &frame_request)?;
         } else {
             panic!("Not implemented yet.");
         }
@@ -1316,6 +1373,75 @@ impl DataAcquisition {
 
         Some(value / MAX_ANALOG_INPUT_OUTPUT * 100.0)
     }
+
+    /// Process the raw telemetry.
+    ///
+    /// # Notes
+    /// The thermal power dissipation is calculated for [TMA, test area,
+    /// chiller 1, chiller 2, exhaust air]. If any required temperature or
+    /// flow rate item of a process is 0.0, the status of that process is
+    /// false and its thermal power dissipation is 0.0.
+    ///
+    /// # Arguments
+    /// * `telemetry` - The telemetry to process.
+    fn process_telemetry(&self, telemetry: &mut TelemetryDataAcquisition) {
+        let thermal_power_dissipation = &self.config.thermal_power_dissipation;
+
+        let addresses_flowmeter = &thermal_power_dissipation["addresses_flowmeter"];
+        let indices_flowmeter = &thermal_power_dissipation["indices_flowmeter"];
+        let indices_from_process_temperature =
+            &thermal_power_dissipation["indices_from_process_temperature"];
+        let indices_to_process_temperature =
+            &thermal_power_dissipation["indices_to_process_temperature"];
+
+        let to_process_flow_rates: Vec<f64> = indices_flowmeter
+            .iter()
+            .zip(addresses_flowmeter.iter())
+            .map(|(idx, address)| {
+                telemetry.flowmeters.get(*idx).map_or(0.0, |flowmeter| {
+                    if (flowmeter.address as usize) == *address {
+                        flowmeter.flow_rate as f64
+                    } else {
+                        0.0
+                    }
+                })
+            })
+            .collect();
+
+        let from_process_temperatures: Vec<f64> = indices_from_process_temperature
+            .iter()
+            .map(|idx| telemetry.temperatures[*idx])
+            .collect();
+
+        let to_process_temperatures: Vec<f64> = indices_to_process_temperature
+            .iter()
+            .map(|idx| telemetry.temperatures[*idx])
+            .collect();
+
+        // Each process uses the flow rate at the same index, and the
+        // temperatures at the same index. The exhaust air uses the
+        // temperatures at the indices 4 and 5 in addition.
+        let is_valid = |values: &[f64]| values.iter().all(|value| *value != 0.0);
+        let statuses: Vec<bool> = (0..addresses_flowmeter.len())
+            .map(|idx| {
+                let indices_temperature = if idx == 4 { 4..6 } else { idx..(idx + 1) };
+
+                (to_process_flow_rates[idx] != 0.0)
+                    && is_valid(&from_process_temperatures[indices_temperature.clone()])
+                    && is_valid(&to_process_temperatures[indices_temperature])
+            })
+            .collect();
+
+        telemetry.thermal_power_dissipation = self
+            .thermal_power_dissipation_calculator
+            .calculate(
+                &to_process_flow_rates,
+                &from_process_temperatures,
+                &to_process_temperatures,
+                &statuses,
+            )
+            .to_vec();
+    }
 }
 
 #[cfg(test)]
@@ -1328,7 +1454,9 @@ mod tests {
 
     use crate::constants::{NUM_CMV, NUM_PCV};
     use crate::enums::DigitalInputMod4;
-    use crate::mock::mock_constants::{PLANT_PRESSURE, PLANT_TEMPERATURE};
+    use crate::mock::mock_constants::{
+        PLANT_PIER_FAN_MAX_SPEED, PLANT_PRESSURE, PLANT_TEMPERATURE,
+    };
     use crate::telemetry::telemetry_default::TelemetryDefault;
 
     const EPSILON: f64 = 1e-6;
@@ -1537,6 +1665,46 @@ mod tests {
     }
 
     #[test]
+    fn test_set_pier_fan_speed() {
+        let mut data_acquisition = DataAcquisition::new(true);
+
+        // Should fail because the pier fan index is invalid.
+        assert_eq!(
+            data_acquisition.set_pier_fan_speed(2, 50.0),
+            Err(String::from("Invalid pier fan index."))
+        );
+
+        // Should fail because the percentage is not in the valid range.
+        assert_eq!(
+            data_acquisition.set_pier_fan_speed(0, 101.0),
+            Err(String::from("Percentage is not in [0, 100]."))
+        );
+        assert_eq!(
+            data_acquisition.set_pier_fan_speed(0, -1.0),
+            Err(String::from("Percentage is not in [0, 100]."))
+        );
+
+        // Valid indices but not enabled
+        assert_eq!(
+            data_acquisition.set_pier_fan_speed(0, 50.0),
+            Err(String::from("Pier fan is not enabled."))
+        );
+        assert_eq!(
+            data_acquisition.set_pier_fan_speed(1, 75.0),
+            Err(String::from("Pier fan is not enabled."))
+        );
+
+        // Valid indices and enabled
+        data_acquisition.latest_telemetry.digital_inputs_mod7 |=
+            DigitalInputMod7::StatusK3.bit_value();
+        data_acquisition.latest_telemetry.digital_inputs_mod7 |=
+            DigitalInputMod7::StatusK4.bit_value();
+
+        assert!(data_acquisition.set_pier_fan_speed(0, 50.0).is_ok());
+        assert!(data_acquisition.set_pier_fan_speed(1, 75.0).is_ok());
+    }
+
+    #[test]
     fn test_set_chiller_temperature() {
         let mut data_acquisition = DataAcquisition::new(true);
 
@@ -1667,6 +1835,7 @@ mod tests {
 
         assert_eq!(telemetry.temperatures[0], PLANT_TEMPERATURE as f64);
         assert_eq!(telemetry.pressures[0], PLANT_PRESSURE as f64);
+        assert_eq!(telemetry.thermal_power_dissipation[0], 0.0);
 
         assert_eq!(telemetry.power_grid_monitors[0].address, 1);
         assert_eq!(telemetry.flowmeters[0].address, 1);
@@ -1688,144 +1857,542 @@ mod tests {
         // Check the messages
         let messages = telemetry.get_messages(2);
 
-        assert_eq!(messages.len(), 31);
+        assert_eq!(messages.len(), 32);
+
+        // Set the speed of pier fans
+        for idx in 0..NUM_PIER_FAN {
+            assert!(data_acquisition.set_pier_fan_speed(idx, percentage).is_ok());
+        }
+
+        let telemetry_updated = data_acquisition.get_telemetry();
+
+        for idx in 0..NUM_PIER_FAN {
+            assert_relative_eq!(
+                telemetry_updated.pier_fans[idx].actual_speed,
+                ((PLANT_PIER_FAN_MAX_SPEED as f64) * percentage / 100.0) as f32,
+                epsilon = (EPSILON as f32)
+            );
+        }
     }
 
     #[test]
     fn test_read_temperatures() {
-        let data_acquisition = DataAcquisition::new(true);
+        let mut data_acquisition = DataAcquisition::new(true);
 
+        // Normal temperature readings.
         let temperatures = data_acquisition.read_temperatures();
 
         assert_eq!(
             temperatures,
             vec![PLANT_TEMPERATURE as f64; NUM_TEMPERATURE_HUB * NUM_TEMPERATURE_CHANNEL]
         );
+
+        // Stale temperature readings at the bus 2.
+        data_acquisition.latest_telemetry.temperatures = temperatures;
+
+        // Use a temperature that overflows the fixed width of the response
+        // frame to fail the reading.
+        let idx_bus = 2;
+        let set_sensor_temperatures =
+            |data_acquisition: &mut DataAcquisition, idx_bus: usize, temperatures: &[f32; 8]| {
+                data_acquisition
+                    .plant
+                    .as_mut()
+                    .unwrap()
+                    .set_sensor_temperatures(idx_bus, temperatures);
+            };
+        set_sensor_temperatures(
+            &mut data_acquisition,
+            idx_bus,
+            &[100000.0; NUM_TEMPERATURE_CHANNEL],
+        );
+
+        let channels_bus =
+            (idx_bus * NUM_TEMPERATURE_CHANNEL)..((idx_bus + 1) * NUM_TEMPERATURE_CHANNEL);
+
+        // Within the stale limit, the cached values are used.
+        for _ in 0..data_acquisition.config.stale_limit {
+            let temperatures = data_acquisition.read_temperatures();
+            assert_eq!(
+                temperatures,
+                vec![PLANT_TEMPERATURE as f64; NUM_TEMPERATURE_HUB * NUM_TEMPERATURE_CHANNEL]
+            );
+
+            data_acquisition.latest_telemetry.temperatures = temperatures;
+        }
+
+        // Beyond the stale limit, the default values are used.
+        let temperatures = data_acquisition.read_temperatures();
+
+        assert!(
+            temperatures[..channels_bus.start]
+                .iter()
+                .all(|temperature| *temperature == PLANT_TEMPERATURE as f64)
+        );
+        assert!(
+            temperatures[channels_bus]
+                .iter()
+                .all(|temperature| *temperature == 0.0)
+        );
+
+        assert_eq!(
+            data_acquisition.stale_timer.temperature_hubs.counts[idx_bus],
+            data_acquisition.config.stale_limit
+        );
+
+        // Back to the normal temperature readings.
+        set_sensor_temperatures(
+            &mut data_acquisition,
+            idx_bus,
+            &[PLANT_TEMPERATURE; NUM_TEMPERATURE_CHANNEL],
+        );
+
+        let temperatures = data_acquisition.read_temperatures();
+        assert_eq!(
+            temperatures,
+            vec![PLANT_TEMPERATURE as f64; NUM_TEMPERATURE_HUB * NUM_TEMPERATURE_CHANNEL]
+        );
+
+        assert_eq!(
+            data_acquisition.stale_timer.temperature_hubs.counts[idx_bus],
+            0
+        );
     }
 
     #[test]
     fn test_read_pressures() {
-        let data_acquisition = DataAcquisition::new(true);
+        let mut data_acquisition = DataAcquisition::new(true);
 
+        // Normal pressure readings.
         let pressures = data_acquisition.read_pressures();
 
         assert_eq!(
             pressures,
             vec![PLANT_PRESSURE as f64; NUMS_PRESSURE_TRANSDUCER.iter().sum()]
         );
+
+        // Failed pressure readings at the index 3.
+        data_acquisition.latest_telemetry.pressures = pressures;
+
+        // Use an address that does not exist in the mock plant to fail the
+        // reading.
+        let idx_failed = 3;
+        let address_original =
+            data_acquisition.config.addresses["pressure_transducer_bus_0"][idx_failed];
+        let set_address = |data_acquisition: &mut DataAcquisition, idx: usize, address: u8| {
+            data_acquisition
+                .config
+                .addresses
+                .get_mut("pressure_transducer_bus_0")
+                .unwrap()[idx] = address;
+        };
+        set_address(&mut data_acquisition, idx_failed, 0);
+
+        // Within the stale limit, the cached values are used.
+        for _ in 0..data_acquisition.config.stale_limit {
+            let pressures = data_acquisition.read_pressures();
+            assert_eq!(
+                pressures,
+                vec![PLANT_PRESSURE as f64; NUMS_PRESSURE_TRANSDUCER.iter().sum()]
+            );
+
+            data_acquisition.latest_telemetry.pressures = pressures;
+        }
+
+        // Beyond the stale limit, the default value is used.
+        let pressures = data_acquisition.read_pressures();
+
+        for (idx, pressure) in pressures.iter().enumerate() {
+            if idx == idx_failed {
+                assert_eq!(*pressure, 0.0);
+            } else {
+                assert_eq!(*pressure, PLANT_PRESSURE as f64);
+            }
+        }
+
+        assert_eq!(
+            data_acquisition.stale_timer.pressures.counts[idx_failed],
+            data_acquisition.config.stale_limit
+        );
+
+        // Back to the normal pressure readings.
+        set_address(&mut data_acquisition, idx_failed, address_original);
+
+        let pressures = data_acquisition.read_pressures();
+        assert_eq!(
+            pressures,
+            vec![PLANT_PRESSURE as f64; NUMS_PRESSURE_TRANSDUCER.iter().sum()]
+        );
+
+        assert_eq!(data_acquisition.stale_timer.pressures.counts[idx_failed], 0);
     }
 
     #[test]
     fn test_read_power_grid_monitors() {
-        let data_acquisition = DataAcquisition::new(true);
+        let mut data_acquisition = DataAcquisition::new(true);
 
+        // Normal power grid monitor readings.
         let power_grid_monitors = data_acquisition.read_power_grid_monitors();
 
-        let addresses: Vec<u8> = power_grid_monitors
-            .iter()
-            .map(|monitor| monitor.address)
-            .collect();
-        assert_eq!(addresses, [1, 2, 3]);
+        let addresses = |power_grid_monitors: &Vec<PowerGridMonitor>| {
+            power_grid_monitors
+                .iter()
+                .map(|monitor| monitor.address)
+                .collect::<Vec<u8>>()
+        };
+        assert_eq!(addresses(&power_grid_monitors), [1, 2, 3]);
+
+        // Failed power grid monitor readings at the index 1.
+        data_acquisition.latest_telemetry.power_grid_monitors = power_grid_monitors;
+
+        // Use an address that does not exist in the mock plant to fail the
+        // reading.
+        let idx_failed = 1;
+        let address_original = data_acquisition.config.addresses["power_grid_monitor"][idx_failed];
+        let set_address = |data_acquisition: &mut DataAcquisition, idx: usize, address: u8| {
+            data_acquisition
+                .config
+                .addresses
+                .get_mut("power_grid_monitor")
+                .unwrap()[idx] = address;
+        };
+        set_address(&mut data_acquisition, idx_failed, 0);
+
+        // Within the stale limit, the cached values are used.
+        for _ in 0..data_acquisition.config.stale_limit {
+            let power_grid_monitors = data_acquisition.read_power_grid_monitors();
+
+            assert_eq!(addresses(&power_grid_monitors), [1, 2, 3]);
+
+            data_acquisition.latest_telemetry.power_grid_monitors = power_grid_monitors;
+        }
+
+        // Beyond the stale limit, the default value is used.
+        let power_grid_monitors = data_acquisition.read_power_grid_monitors();
+
+        assert_eq!(addresses(&power_grid_monitors), [1, 0, 3]);
+
+        assert_eq!(
+            data_acquisition.stale_timer.power_grid_monitors.counts[idx_failed],
+            data_acquisition.config.stale_limit
+        );
+
+        // Back to the normal power grid monitor readings.
+        set_address(&mut data_acquisition, idx_failed, address_original);
+
+        let power_grid_monitors = data_acquisition.read_power_grid_monitors();
+        assert_eq!(addresses(&power_grid_monitors), [1, 2, 3]);
+
+        assert_eq!(
+            data_acquisition.stale_timer.power_grid_monitors.counts[idx_failed],
+            0
+        );
     }
 
     #[test]
     fn test_read_flowmeters() {
-        let data_acquisition = DataAcquisition::new(true);
+        let mut data_acquisition = DataAcquisition::new(true);
 
+        // Normal flowmeter readings.
         let flowmeters = data_acquisition.read_flowmeters();
 
-        let addresses: Vec<u8> = flowmeters
-            .iter()
-            .map(|flowmeter| flowmeter.address)
-            .collect();
-        assert_eq!(addresses, [1, 3, 6, 20, 2, 4, 7, 21, 22, 23, 24, 25]);
+        let addresses = |flowmeters: &Vec<Flowmeter>| {
+            flowmeters
+                .iter()
+                .map(|flowmeter| flowmeter.address)
+                .collect::<Vec<u8>>()
+        };
+        assert_eq!(
+            addresses(&flowmeters),
+            [1, 3, 6, 20, 2, 4, 7, 21, 22, 23, 24, 25]
+        );
+
+        // Failed flowmeter readings at the bus 1.
+        data_acquisition.latest_telemetry.flowmeters = flowmeters;
+
+        // Use addresses that do not exist in the mock plant to fail the
+        // readings.
+        let addresses_original = data_acquisition.config.addresses["flowmeter_bus_1"].clone();
+        let set_addresses = |data_acquisition: &mut DataAcquisition, addresses: &[u8]| {
+            data_acquisition
+                .config
+                .addresses
+                .get_mut("flowmeter_bus_1")
+                .unwrap()
+                .copy_from_slice(addresses);
+        };
+        set_addresses(&mut data_acquisition, &[0; NUMS_FLOWMETER[1]]);
+
+        let indexes_bus = NUMS_FLOWMETER[0]..(NUMS_FLOWMETER[0] + NUMS_FLOWMETER[1]);
+
+        // Within the stale limit, the cached values are used.
+        for _ in 0..data_acquisition.config.stale_limit {
+            let flowmeters = data_acquisition.read_flowmeters();
+
+            assert_eq!(
+                addresses(&flowmeters),
+                [1, 3, 6, 20, 2, 4, 7, 21, 22, 23, 24, 25]
+            );
+
+            data_acquisition.latest_telemetry.flowmeters = flowmeters;
+        }
+
+        // Beyond the stale limit, the default values are used.
+        let flowmeters = data_acquisition.read_flowmeters();
+
+        assert_eq!(
+            addresses(&flowmeters),
+            [1, 3, 6, 20, 0, 0, 0, 0, 22, 23, 24, 25]
+        );
+
+        assert!(
+            data_acquisition.stale_timer.flowmeters.counts[indexes_bus.clone()]
+                .iter()
+                .all(|count| *count == data_acquisition.config.stale_limit)
+        );
+
+        // Back to the normal flowmeter readings.
+        set_addresses(&mut data_acquisition, &addresses_original);
+
+        let flowmeters = data_acquisition.read_flowmeters();
+        assert_eq!(
+            addresses(&flowmeters),
+            [1, 3, 6, 20, 2, 4, 7, 21, 22, 23, 24, 25]
+        );
+
+        assert!(
+            data_acquisition.stale_timer.flowmeters.counts[indexes_bus]
+                .iter()
+                .all(|count| *count == 0)
+        );
     }
 
     #[test]
     fn test_read_pier_fans() {
         let mut data_acquisition = DataAcquisition::new(true);
 
+        // Normal pier fan readings.
+
         // Should be the default data because the control status is not
         // updated yet.
         let mut digital_inputs_mod7 = 0;
         let pier_fans = data_acquisition.read_pier_fans(digital_inputs_mod7);
 
-        let addresses: Vec<u8> = pier_fans.iter().map(|fan| fan.address).collect();
-        assert_eq!(addresses, [0, 0]);
+        let addresses =
+            |pier_fans: &Vec<PierFan>| pier_fans.iter().map(|fan| fan.address).collect::<Vec<u8>>();
+        assert_eq!(addresses(&pier_fans), [0, 0]);
 
         // Should be updated after the control status is changed.
         digital_inputs_mod7 |= DigitalInputMod7::StatusK3.bit_value();
         let pier_fans = data_acquisition.read_pier_fans(digital_inputs_mod7);
 
-        let addresses: Vec<u8> = pier_fans.iter().map(|fan| fan.address).collect();
-        assert_eq!(addresses, [11, 0]);
+        assert_eq!(addresses(&pier_fans), [11, 0]);
 
         digital_inputs_mod7 |= DigitalInputMod7::StatusK4.bit_value();
         let pier_fans = data_acquisition.read_pier_fans(digital_inputs_mod7);
 
-        let addresses: Vec<u8> = pier_fans.iter().map(|fan| fan.address).collect();
-        assert_eq!(addresses, [11, 12]);
+        assert_eq!(addresses(&pier_fans), [11, 12]);
+
+        // Failed pier fan readings at the index 0.
+        data_acquisition.latest_telemetry.pier_fans = pier_fans;
+
+        // Use an address that does not exist in the mock plant to fail the
+        // reading.
+        let idx_failed = 0;
+        let address_original = data_acquisition.config.addresses["pier_fan"][idx_failed];
+        let set_address = |data_acquisition: &mut DataAcquisition, idx: usize, address: u8| {
+            data_acquisition
+                .config
+                .addresses
+                .get_mut("pier_fan")
+                .unwrap()[idx] = address;
+        };
+        set_address(&mut data_acquisition, idx_failed, 0);
+
+        // Within the stale limit, the cached values are used.
+        for _ in 0..data_acquisition.config.stale_limit {
+            let pier_fans = data_acquisition.read_pier_fans(digital_inputs_mod7);
+
+            assert_eq!(addresses(&pier_fans), [11, 12]);
+
+            data_acquisition.latest_telemetry.pier_fans = pier_fans;
+        }
+
+        // Beyond the stale limit, the default value is used.
+        let pier_fans = data_acquisition.read_pier_fans(digital_inputs_mod7);
+
+        assert_eq!(addresses(&pier_fans), [0, 12]);
+
+        assert_eq!(
+            data_acquisition.stale_timer.pier_fans.counts[idx_failed],
+            data_acquisition.config.stale_limit
+        );
+
+        // Back to the normal pier fan readings.
+        set_address(&mut data_acquisition, idx_failed, address_original);
+
+        let pier_fans = data_acquisition.read_pier_fans(digital_inputs_mod7);
+        assert_eq!(addresses(&pier_fans), [11, 12]);
+
+        assert_eq!(data_acquisition.stale_timer.pier_fans.counts[idx_failed], 0);
     }
 
     #[test]
     fn test_read_recirculation_pumps() {
         let mut data_acquisition = DataAcquisition::new(true);
 
+        // Normal recirculation pump readings.
+
         // Should be the default data because the control status is not
         // updated yet.
         let mut digital_inputs_mod4 = 0;
         let recirculation_pumps = data_acquisition.read_recirculation_pumps(digital_inputs_mod4);
 
-        let addresses: Vec<u8> = recirculation_pumps
-            .iter()
-            .map(|recirculation_pump| recirculation_pump.address)
-            .collect();
-        assert_eq!(addresses, [0, 0]);
+        let addresses = |recirculation_pumps: &Vec<RecirculationPump>| {
+            recirculation_pumps
+                .iter()
+                .map(|recirculation_pump| recirculation_pump.address)
+                .collect::<Vec<u8>>()
+        };
+        assert_eq!(addresses(&recirculation_pumps), [0, 0]);
 
         // Should be updated after the control status is changed.
         digital_inputs_mod4 |= DigitalInputMod4::StatusK1.bit_value();
         let recirculation_pumps = data_acquisition.read_recirculation_pumps(digital_inputs_mod4);
 
-        let addresses: Vec<u8> = recirculation_pumps
-            .iter()
-            .map(|recirculation_pump| recirculation_pump.address)
-            .collect();
-        assert_eq!(addresses, [1, 0]);
+        assert_eq!(addresses(&recirculation_pumps), [1, 0]);
 
         digital_inputs_mod4 |= DigitalInputMod4::StatusK2.bit_value();
         let recirculation_pumps = data_acquisition.read_recirculation_pumps(digital_inputs_mod4);
 
-        let addresses: Vec<u8> = recirculation_pumps
-            .iter()
-            .map(|recirculation_pump| recirculation_pump.address)
-            .collect();
-        assert_eq!(addresses, [1, 2]);
+        assert_eq!(addresses(&recirculation_pumps), [1, 2]);
+
+        // Failed recirculation pump readings at the index 1.
+        data_acquisition.latest_telemetry.recirculation_pumps = recirculation_pumps;
+
+        // Use an address that does not exist in the mock plant to fail the
+        // reading.
+        let idx_failed = 1;
+        let address_original = data_acquisition.config.addresses["recirculation_pump"][idx_failed];
+        let set_address = |data_acquisition: &mut DataAcquisition, idx: usize, address: u8| {
+            data_acquisition
+                .config
+                .addresses
+                .get_mut("recirculation_pump")
+                .unwrap()[idx] = address;
+        };
+        set_address(&mut data_acquisition, idx_failed, 0);
+
+        // Within the stale limit, the cached values are used.
+        for _ in 0..data_acquisition.config.stale_limit {
+            let recirculation_pumps =
+                data_acquisition.read_recirculation_pumps(digital_inputs_mod4);
+
+            assert_eq!(addresses(&recirculation_pumps), [1, 2]);
+
+            data_acquisition.latest_telemetry.recirculation_pumps = recirculation_pumps;
+        }
+
+        // Beyond the stale limit, the default value is used.
+        let recirculation_pumps = data_acquisition.read_recirculation_pumps(digital_inputs_mod4);
+
+        assert_eq!(addresses(&recirculation_pumps), [1, 0]);
+
+        assert_eq!(
+            data_acquisition.stale_timer.recirculation_pumps.counts[idx_failed],
+            data_acquisition.config.stale_limit
+        );
+
+        // Back to the normal recirculation pump readings.
+        set_address(&mut data_acquisition, idx_failed, address_original);
+
+        let recirculation_pumps = data_acquisition.read_recirculation_pumps(digital_inputs_mod4);
+        assert_eq!(addresses(&recirculation_pumps), [1, 2]);
+
+        assert_eq!(
+            data_acquisition.stale_timer.recirculation_pumps.counts[idx_failed],
+            0
+        );
     }
 
     #[test]
     fn test_read_chillers() {
         let mut data_acquisition = DataAcquisition::new(true);
 
+        // Normal chiller readings.
+
         // Should be the default data because the control status is not
         // updated yet.
+        let mut transaction_id = 1;
         let mut digital_inputs_mod4 = 0;
-        let chillers = data_acquisition.read_chillers(digital_inputs_mod4, 1);
+        let chillers = data_acquisition.read_chillers(digital_inputs_mod4, transaction_id);
 
-        let unit_ids: Vec<u8> = chillers.iter().map(|chiller| chiller.unit_id).collect();
-        assert_eq!(unit_ids, [0, 0]);
+        let unit_ids = |chillers: &Vec<Chiller>| {
+            chillers
+                .iter()
+                .map(|chiller| chiller.unit_id)
+                .collect::<Vec<u8>>()
+        };
+        assert_eq!(unit_ids(&chillers), [0, 0]);
 
         // Should be updated after the control status is changed.
+        transaction_id += 1;
         digital_inputs_mod4 |= DigitalInputMod4::StatusK21.bit_value();
-        let chillers = data_acquisition.read_chillers(digital_inputs_mod4, 2);
+        let chillers = data_acquisition.read_chillers(digital_inputs_mod4, transaction_id);
 
-        let unit_ids: Vec<u8> = chillers.iter().map(|chiller| chiller.unit_id).collect();
-        assert_eq!(unit_ids, [1, 0]);
+        assert_eq!(unit_ids(&chillers), [1, 0]);
 
+        transaction_id += 1;
         digital_inputs_mod4 |= DigitalInputMod4::StatusK22.bit_value();
-        let chillers = data_acquisition.read_chillers(digital_inputs_mod4, 3);
+        let chillers = data_acquisition.read_chillers(digital_inputs_mod4, transaction_id);
 
-        let unit_ids: Vec<u8> = chillers.iter().map(|chiller| chiller.unit_id).collect();
-        assert_eq!(unit_ids, [1, 1]);
+        assert_eq!(unit_ids(&chillers), [1, 1]);
+
+        // Failed chiller readings at the index 1.
+        data_acquisition.latest_telemetry.chillers = chillers;
+
+        // Use a unit ID that does not match the mock chiller to fail the
+        // reading.
+        let idx_failed = 1;
+        let unit_id_original = data_acquisition.config.addresses["chiller"][idx_failed];
+        let set_unit_id = |data_acquisition: &mut DataAcquisition, idx: usize, unit_id: u8| {
+            data_acquisition
+                .config
+                .addresses
+                .get_mut("chiller")
+                .unwrap()[idx] = unit_id;
+        };
+        set_unit_id(&mut data_acquisition, idx_failed, 0);
+
+        // Within the stale limit, the cached values are used.
+        for _ in 0..data_acquisition.config.stale_limit {
+            transaction_id += 1;
+            let chillers = data_acquisition.read_chillers(digital_inputs_mod4, transaction_id);
+
+            assert_eq!(unit_ids(&chillers), [1, 1]);
+
+            data_acquisition.latest_telemetry.chillers = chillers;
+        }
+
+        // Beyond the stale limit, the default value is used.
+        transaction_id += 1;
+        let chillers = data_acquisition.read_chillers(digital_inputs_mod4, transaction_id);
+
+        assert_eq!(unit_ids(&chillers), [1, 0]);
+
+        assert_eq!(
+            data_acquisition.stale_timer.chillers.counts[idx_failed],
+            data_acquisition.config.stale_limit
+        );
+
+        // Back to the normal chiller readings.
+        set_unit_id(&mut data_acquisition, idx_failed, unit_id_original);
+
+        transaction_id += 1;
+        let chillers = data_acquisition.read_chillers(digital_inputs_mod4, transaction_id);
+        assert_eq!(unit_ids(&chillers), [1, 1]);
+
+        assert_eq!(data_acquisition.stale_timer.chillers.counts[idx_failed], 0);
     }
 
     #[test]
@@ -1941,5 +2508,89 @@ mod tests {
             assert_eq!(distance_to_full, 263.1773);
             assert_relative_eq!(remaining_percentage, 69.3979884, epsilon = EPSILON);
         }
+    }
+
+    #[test]
+    fn test_process_telemetry() {
+        let data_acquisition = DataAcquisition::new(true);
+
+        // All flow rates and temperatures are set to non-zero values
+        let mut telemetry = TelemetryDataAcquisition::new();
+        telemetry.temperatures = (0..telemetry.temperatures.len())
+            .map(|idx| 10.0 + idx as f64)
+            .collect();
+
+        telemetry.flowmeters = ["flowmeter_bus_0", "flowmeter_bus_1", "flowmeter_bus_2"]
+            .iter()
+            .flat_map(|bus| data_acquisition.config.addresses[*bus].iter())
+            .map(|address| {
+                let mut flowmeter = Flowmeter::new(*address);
+                flowmeter.flow_rate = 100.0 + *address as f32;
+                flowmeter
+            })
+            .collect();
+
+        data_acquisition.process_telemetry(&mut telemetry);
+
+        let flowmeters = &telemetry.flowmeters;
+        let flow_rate = |idx: usize| flowmeters[idx].flow_rate as f64;
+
+        let temperatures = &telemetry.temperatures;
+        let expected = data_acquisition
+            .thermal_power_dissipation_calculator
+            .calculate(
+                &[
+                    flow_rate(1),
+                    flow_rate(5),
+                    flow_rate(3),
+                    flow_rate(7),
+                    flow_rate(11),
+                ],
+                &[
+                    temperatures[1],
+                    temperatures[3],
+                    temperatures[9],
+                    temperatures[11],
+                    temperatures[13],
+                    temperatures[15],
+                ],
+                &[
+                    temperatures[0],
+                    temperatures[2],
+                    temperatures[8],
+                    temperatures[10],
+                    temperatures[12],
+                    temperatures[14],
+                ],
+                &[true; 5],
+            );
+
+        assert_relative_eq_vector(&telemetry.thermal_power_dissipation, &expected, EPSILON);
+        assert!(expected.iter().all(|value| *value != 0.0));
+
+        // Zero flow rate of FS03 (TMA), zero temperature of TS04 (test area),
+        // zero temperature of TS22 (chiller 2), and zero temperature of TS27
+        // (exhaust air).
+        telemetry
+            .flowmeters
+            .iter_mut()
+            .find(|flowmeter| flowmeter.address == 3)
+            .unwrap()
+            .flow_rate = 0.0;
+        telemetry.temperatures[3] = 0.0;
+        telemetry.temperatures[10] = 0.0;
+        telemetry.temperatures[15] = 0.0;
+
+        data_acquisition.process_telemetry(&mut telemetry);
+
+        assert_eq!(telemetry.thermal_power_dissipation[0], 0.0);
+        assert_eq!(telemetry.thermal_power_dissipation[1], 0.0);
+        assert_relative_eq!(
+            telemetry.thermal_power_dissipation[2],
+            expected[2],
+            epsilon = EPSILON
+        );
+        assert_eq!(telemetry.thermal_power_dissipation[3], 0.0);
+        assert_eq!(telemetry.thermal_power_dissipation[4], 0.0);
     }
 }

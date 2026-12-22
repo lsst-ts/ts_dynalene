@@ -38,7 +38,7 @@ use crate::command::{
     command_controller::CommandSwitchCommandSource,
     command_data_acquisition::{
         CommandOpenControlMixingValve, CommandOpenPressureControlValve, CommandResetPierFan,
-        CommandSetChillerTemperature, CommandSwitchDigitalOutput,
+        CommandSetChillerTemperature, CommandSetPierFanSpeed, CommandSwitchDigitalOutput,
     },
     command_format::{CommandFormat, CommandId},
     command_schema::{Command, CommandSchema},
@@ -176,6 +176,7 @@ impl Model {
             CommandOpenPressureControlValve.id(),
             CommandOpenControlMixingValve.id(),
             CommandResetPierFan.id(),
+            CommandSetPierFanSpeed.id(),
             CommandSetChillerTemperature.id(),
         ];
 
@@ -826,6 +827,7 @@ impl Model {
 mod tests {
     use super::*;
 
+    use std::io::Read;
     use std::net::{Shutdown, TcpStream};
     use std::sync::atomic::Ordering;
     use std::thread::sleep;
@@ -874,18 +876,46 @@ mod tests {
         messages
     }
 
+    // Drain the remaining messages (such as the events) in the client's
+    // receive buffer. Closing a socket with unread data makes some OS (such as
+    // Windows) send the RST instead of FIN to the server, which will not be
+    // treated as a disconnection by the server.
+    fn drain_client(client: &mut TcpStream) {
+        client
+            .set_read_timeout(Some(Duration::from_millis(MAX_TIMEOUT)))
+            .expect("Tcp stream should set the read timeout.");
+
+        let mut buffer = [0; 1024];
+        while let Ok(size) = client.read(&mut buffer) {
+            if size == 0 {
+                break;
+            }
+        }
+    }
+
     fn wait_for_command_result_and_reset(model: &mut Model) {
-        for _ in 0..MAX_TIME_WAIT_FOR_COMMAND_RESULT {
-            let _ = model.step();
-            if model
+        step_until(model, |internal_model| {
+            internal_model
                 .controller
                 .last_effective_telemetry
                 .command_result
                 .is_some()
-            {
-                model.controller.last_effective_telemetry.command_result = None;
+        });
+        model.controller.last_effective_telemetry.command_result = None;
+    }
+
+    fn step_until(model: &mut Model, condition: impl Fn(&Model) -> bool) {
+        for _ in 0..MAX_TIME_WAIT_FOR_COMMAND_RESULT {
+            let _ = model.step();
+            if condition(model) {
                 break;
             }
+        }
+    }
+
+    fn step_few_times(model: &mut Model, steps: usize) {
+        for _ in 0..steps {
+            let _ = model.step();
         }
     }
 
@@ -894,7 +924,7 @@ mod tests {
         let model = create_model();
 
         assert_eq!(model.controller_command_schema.number_of_commands(), 1);
-        assert_eq!(model.commands["data_acquisition"].len(), 5);
+        assert_eq!(model.commands["data_acquisition"].len(), 6);
         assert_eq!(model.commands["controller"].len(), 1);
     }
 
@@ -1139,7 +1169,8 @@ mod tests {
 
         sleep(Duration::from_millis(MAX_TIMEOUT));
 
-        wait_for_command_result_and_reset(&mut model);
+        // The rejected command is replied directly by the model.
+        step_few_times(&mut model, 5);
 
         client_read_and_assert(
             &mut client_command_csc,
@@ -1158,7 +1189,10 @@ mod tests {
             "{\"id\":\"cmd_switchCommandSource\",\"sequence_id\":2,\"state\":\"ack\"}\r\n",
         );
 
-        wait_for_command_result_and_reset(&mut model);
+        // The controller's command is executed by the model directly.
+        step_until(&mut model, |internal_model| {
+            internal_model.controller.commander == Commander::CSC
+        });
 
         client_read_and_assert(
             &mut client_command_gui,
@@ -1209,6 +1243,8 @@ mod tests {
 
             let messages = consume_welcome_messages(&model, &mut client_command);
             assert_eq!(messages.len(), 4);
+
+            drain_client(&mut client_command);
 
             // Client disconnects the servers
             let _ = client_command.shutdown(Shutdown::Both);

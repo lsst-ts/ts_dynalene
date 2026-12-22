@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 use crate::command::{
     command_data_acquisition::{
         CommandOpenControlMixingValve, CommandOpenPressureControlValve, CommandResetPierFan,
-        CommandSetChillerTemperature, CommandSwitchDigitalOutput,
+        CommandSetChillerTemperature, CommandSetPierFanSpeed, CommandSwitchDigitalOutput,
     },
     command_format::CommandFormat,
     command_schema::CommandSchema,
@@ -98,6 +98,7 @@ impl DataAcquisitionProcess {
             .with_command(Box::new(CommandOpenPressureControlValve))
             .with_command(Box::new(CommandOpenControlMixingValve))
             .with_command(Box::new(CommandResetPierFan))
+            .with_command(Box::new(CommandSetPierFanSpeed))
             .with_command(Box::new(CommandSetChillerTemperature))
     }
 
@@ -241,7 +242,7 @@ mod tests {
     fn test_new() {
         let control_loop_process = create_data_acquisition_process().0;
 
-        assert_eq!(control_loop_process.command_schema.number_of_commands(), 5);
+        assert_eq!(control_loop_process.command_schema.number_of_commands(), 6);
     }
 
     #[test]

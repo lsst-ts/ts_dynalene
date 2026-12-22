@@ -917,6 +917,20 @@ pub enum AnalogOutput {
     Spare15,
 }
 
+/// Valves controlled by the PID controllers.
+#[derive(FromRepr, Debug, PartialEq, Clone, Copy, Hash, Eq, EnumIter, AsRefStr)]
+#[strum(serialize_all = "lowercase")]
+#[repr(u8)]
+pub enum PidValve {
+    // PCV: Pressure Control Valve
+    Pcv1,
+    Pcv2,
+    // CMV: Control Mixing Valve
+    Cmv1,
+    Cmv2,
+    Cmv20,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

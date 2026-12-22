@@ -1,5 +1,23 @@
 # Version History
 
+## 0.1.10
+
+- Added the dependency of `pid`.
+- Updated the dependencies.
+- Added the `PidValve` to `enums.rs`.
+- Added the **NUM_PIER_FAN**, **COEFFICIENTS_DYNALENE**, **COEFFICIENTS_GLYCOL** to `constants.rs`.
+- Added the thermal power dissipation, PID parameters, and stale limit to the `parameters_app.yaml`.
+- Updated the `config.rs`.
+- Added the `stale_timer.rs`, `thermal_power_dissipation_calculator.rs`, `control_loop.rs`, and `pid_controller.rs`.
+- Added the `MockPierFan.set_speed()`
+- Updated the `MockPlant.write_analog_output()`.
+- Fixed the `clippy` warning in `data_acquisition.rs` from the latest `rust` and `clippy` version 1.100.1.
+- Added the **ParametersSetPierFanSpeed** in `command_format.rs`.
+- Added the **CommandSetPierFanSpeed** in `command_data_acquisition.rs`.
+- Updated the `data_acquisition.rs`, `data_acquisition_process.rs` and `telemetry_data_acquisition.rs`.
+- Fixed the test in `model.rs` to be compatible with the Windows platform.
+- Updated the documents.
+
 ## 0.1.9
 
 - Modified the way to use the log level, such as using the `log::info!()` instead of `info!()`.
