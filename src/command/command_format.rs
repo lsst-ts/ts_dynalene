@@ -19,10 +19,10 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-use serde::Deserialize;
-use strum_macros::{EnumDiscriminants, IntoStaticStr};
+use serde::{Deserialize, Serialize};
+use strum_macros::{EnumDiscriminants, IntoStaticStr, VariantArray};
 
-#[derive(Deserialize, PartialEq)]
+#[derive(Deserialize, Serialize, PartialEq)]
 pub struct CommandFormat {
     // Sequence ID for the command.
     pub sequence_id: i64,
@@ -32,12 +32,21 @@ pub struct CommandFormat {
     pub payload: CommandPayload,
 }
 
-#[derive(Deserialize, PartialEq, EnumDiscriminants, IntoStaticStr)]
+#[derive(Deserialize, Serialize, PartialEq, EnumDiscriminants, IntoStaticStr)]
 #[serde(tag = "id", content = "parameters")]
-#[strum_discriminants(name(CommandId), derive(Hash))]
+// The string of `CommandId` is the human-readable name of the command. For
+// example, "Switch Digital Output" for `CommandId::SwitchDigitalOutput`.
+#[strum_discriminants(
+    name(CommandId),
+    derive(Hash, IntoStaticStr, VariantArray),
+    strum(serialize_all = "title_case")
+)]
 pub enum CommandPayload {
     // We have the repeated "cmd_xxx" string here because the serde and strum
     // macros require the exact literal string.
+    #[serde(rename = "cmd_switchCommandSource")]
+    #[strum(serialize = "cmd_switchCommandSource")]
+    SwitchCommandSource(ParametersSwitchCommandSource),
     #[serde(rename = "cmd_switchDigitalOutput")]
     #[strum(serialize = "cmd_switchDigitalOutput")]
     SwitchDigitalOutput(ParametersSwitchDigitalOutput),
@@ -56,9 +65,6 @@ pub enum CommandPayload {
     #[serde(rename = "cmd_setChillerTemperature")]
     #[strum(serialize = "cmd_setChillerTemperature")]
     SetChillerTemperature(ParametersSetChillerTemperature),
-    #[serde(rename = "cmd_switchCommandSource")]
-    #[strum(serialize = "cmd_switchCommandSource")]
-    SwitchCommandSource(ParametersSwitchCommandSource),
 }
 
 impl CommandPayload {
@@ -76,7 +82,13 @@ impl CommandPayload {
     }
 }
 
-#[derive(Deserialize, PartialEq)]
+#[derive(Deserialize, Serialize, PartialEq)]
+pub struct ParametersSwitchCommandSource {
+    // True if the command source should be switched to CSC, false for GUI.
+    pub remote: bool,
+}
+
+#[derive(Deserialize, Serialize, PartialEq)]
 pub struct ParametersSwitchDigitalOutput {
     // Bit value. For example, 0b1000 (= 8) represents the third bit.
     pub bit: u32,
@@ -84,7 +96,7 @@ pub struct ParametersSwitchDigitalOutput {
     pub status: bool,
 }
 
-#[derive(Deserialize, PartialEq)]
+#[derive(Deserialize, Serialize, PartialEq)]
 pub struct ParametersOpenPressureControlValve {
     // The index of the pressure control valve (0-1)
     pub idx: usize,
@@ -93,7 +105,7 @@ pub struct ParametersOpenPressureControlValve {
     pub percentage: f64,
 }
 
-#[derive(Deserialize, PartialEq)]
+#[derive(Deserialize, Serialize, PartialEq)]
 pub struct ParametersOpenControlMixingValve {
     // The index of the control mixing valve (0-2)
     pub idx: usize,
@@ -103,13 +115,13 @@ pub struct ParametersOpenControlMixingValve {
     pub percentage: f64,
 }
 
-#[derive(Deserialize, PartialEq)]
+#[derive(Deserialize, Serialize, PartialEq)]
 pub struct ParametersResetPierFan {
     // The index of the pier fan (0-1)
     pub idx: usize,
 }
 
-#[derive(Deserialize, PartialEq)]
+#[derive(Deserialize, Serialize, PartialEq)]
 pub struct ParametersSetPierFanSpeed {
     // The index of the pier fan (0-1)
     pub idx: usize,
@@ -118,7 +130,7 @@ pub struct ParametersSetPierFanSpeed {
     pub percentage: f64,
 }
 
-#[derive(Deserialize, PartialEq)]
+#[derive(Deserialize, Serialize, PartialEq)]
 pub struct ParametersSetChillerTemperature {
     // The index of the chiller (0-1)
     pub idx: usize,
@@ -127,18 +139,41 @@ pub struct ParametersSetChillerTemperature {
     pub temperature: f32,
 }
 
-#[derive(Deserialize, PartialEq)]
-pub struct ParametersSwitchCommandSource {
-    // True if the command source should be switched to CSC, false for GUI.
-    pub remote: bool,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
+    fn test_serialize() {
+        let command = CommandFormat {
+            sequence_id: 3,
+            payload: CommandPayload::SetChillerTemperature(ParametersSetChillerTemperature {
+                idx: 1,
+                temperature: 14.3,
+            }),
+        };
+
+        // The message has the same format as the received one. Serialize to
+        // the string directly to keep the short form of f32 such as 14.3.
+        let text = serde_json::to_string(&command).unwrap();
+        let message: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            message,
+            serde_json::json!({
+                "id": "cmd_setChillerTemperature",
+                "sequence_id": 3,
+                "parameters": {"idx": 1, "temperature": 14.3},
+            })
+        );
+        assert!(serde_json::from_str::<CommandFormat>(&text).unwrap() == command);
+    }
+
+    #[test]
     fn test_get_tag_id() {
+        let payload =
+            CommandPayload::SwitchCommandSource(ParametersSwitchCommandSource { remote: true });
+        assert_eq!(payload.get_tag_id(), "cmd_switchCommandSource");
+
         let payload = CommandPayload::SwitchDigitalOutput(ParametersSwitchDigitalOutput {
             bit: 8,
             status: true,
@@ -172,9 +207,5 @@ mod tests {
             temperature: 25.0,
         });
         assert_eq!(payload.get_tag_id(), "cmd_setChillerTemperature");
-
-        let payload =
-            CommandPayload::SwitchCommandSource(ParametersSwitchCommandSource { remote: true });
-        assert_eq!(payload.get_tag_id(), "cmd_switchCommandSource");
     }
 }
