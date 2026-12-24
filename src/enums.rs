@@ -736,7 +736,7 @@ pub enum ZoneStatusChiller {
 }
 
 /// Bit of digital input of Mod4, NI-9425.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, EnumIter)]
 pub enum DigitalInputMod4 {
     // MOV: Motor Operated Valve
     OpenFeedbackMov1,
@@ -774,7 +774,7 @@ pub enum DigitalInputMod4 {
 }
 
 /// Bit of digital input of Mod7, NI-9425.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, EnumIter)]
 pub enum DigitalInputMod7 {
     StatusK3,
     StatusK4,
