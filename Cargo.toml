@@ -1,5 +1,5 @@
 [package]
-name = "run_dynalene"
+name = "ts_dynalene"
 version = "0.1.10"
 edition = "2024"
 
@@ -29,3 +29,7 @@ libc = { version = "0.2.192", optional = true}
 signal-hook = "0.4.6"
 clap = { version = "4.6.10", features = ["cargo", "derive"] }
 pid = "4.0.0"
+
+[[bin]]
+name = "run_dynalene"
+path = "src/main.rs"

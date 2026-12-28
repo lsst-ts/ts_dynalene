@@ -759,26 +759,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "run_dynalene"
-version = "0.1.10"
-dependencies = [
- "approx",
- "clap",
- "crc",
- "flexi_logger",
- "libc",
- "log",
- "pid",
- "regex",
- "serde",
- "serde_json",
- "signal-hook",
- "strum",
- "strum_macros",
- "ts_control_utils",
-]
-
-[[package]]
 name = "rust-ini"
 version = "0.21.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1024,6 +1004,26 @@ dependencies = [
  "log",
  "num-traits",
  "serde_json",
+]
+
+[[package]]
+name = "ts_dynalene"
+version = "0.1.10"
+dependencies = [
+ "approx",
+ "clap",
+ "crc",
+ "flexi_logger",
+ "libc",
+ "log",
+ "pid",
+ "regex",
+ "serde",
+ "serde_json",
+ "signal-hook",
+ "strum",
+ "strum_macros",
+ "ts_control_utils",
 ]
 
 [[package]]
