@@ -31,8 +31,8 @@ use std::path::Path;
 use std::thread::sleep;
 use std::time::Duration;
 
-use run_dynalene::application;
 use ts_control_utils::utility::get_parameter;
+use ts_dynalene::application;
 
 #[cfg(feature = "realtime")]
 use libc::{MCL_CURRENT, MCL_FUTURE, mlockall};
